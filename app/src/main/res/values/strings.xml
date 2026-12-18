@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">TASKY</string>
+    <string name="no_reminders_calm">No reminders. Enjoy the calm.</string>
+    <string name="nothing_here_add">Nothing here yet. Add a new task?</string>
+    <string name="all_caught_up">All caught up</string>
+    <string name="overdue_finish_now">Overdue, finish it now</string>
+    <string name="notification_body_due">It\'s time. Done or snooze?</string>
+    <string name="overlay_eyebrow_due">It\'s time</string>
+    <string name="overlay_ignore">Ignore</string>
+    <string name="overlay_snooze_10">Snooze 10 min</string>
+    <string name="overlay_complete">Complete</string>
+    <string name="overlay_snoozed_msg">I\'ll remind you again in 10 minutes ⏰</string>
+    <string name="overlay_completed_msg">Nice work! Done ✅</string>
+    <string name="widget_no_tasks_today">No tasks scheduled today</string>
+    <string name="widget_add_task">+ Add task</string>
+</resources>

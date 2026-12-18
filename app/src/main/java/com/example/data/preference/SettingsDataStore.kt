@@ -1,0 +1,148 @@
+package com.example.data.preference
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.*
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings_pref")
+
+class SettingsDataStore(private val context: Context) {
+
+    companion object {
+        val THEME_KEY = stringPreferencesKey("theme")
+        val ACCENT_COLOR_KEY = stringPreferencesKey("accent_color")
+        val VIBRATION_KEY = booleanPreferencesKey("vibration")
+        val SOUND_KEY = stringPreferencesKey("sound")
+        val DEFAULT_REMINDER_OFFSET_KEY = intPreferencesKey("default_reminder_offset")
+        val BIOMETRIC_LOCK_KEY = booleanPreferencesKey("biometric_lock")
+        val FIRST_DAY_OF_WEEK_KEY = intPreferencesKey("first_day_of_week")
+        val TIME_FORMAT_24H_KEY = booleanPreferencesKey("time_format_24h")
+        val USERNAME_KEY = stringPreferencesKey("username")
+        val OVERLAY_PROMPT_SHOWN_KEY = booleanPreferencesKey("overlay_prompt_shown")
+        val CATEGORIES_V2_DONE_KEY = booleanPreferencesKey("categories_v2_done")
+        val REMINDER_SETUP_PROMPT_SHOWN_KEY = booleanPreferencesKey("reminder_setup_prompt_shown")
+    }
+
+    val themeFlow: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[THEME_KEY] ?: "DARK" // Default is DARK for premium feel
+    }
+
+    val accentColorFlow: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[ACCENT_COLOR_KEY] ?: "#FFD700" // Premium Gold Accent
+    }
+
+    val vibrationFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[VIBRATION_KEY] ?: true
+    }
+
+    val soundFlow: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[SOUND_KEY] ?: "default"
+    }
+
+    val defaultReminderOffsetFlow: Flow<Int> = context.dataStore.data.map { preferences ->
+        preferences[DEFAULT_REMINDER_OFFSET_KEY] ?: 0 // at event time
+    }
+
+    val biometricLockFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[BIOMETRIC_LOCK_KEY] ?: false
+    }
+
+    val firstDayOfWeekFlow: Flow<Int> = context.dataStore.data.map { preferences ->
+        preferences[FIRST_DAY_OF_WEEK_KEY] ?: 2 // Monday is 2, Sunday is 1
+    }
+
+    val timeFormat24hFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[TIME_FORMAT_24H_KEY] ?: false
+    }
+
+    val usernameFlow: Flow<String> = context.dataStore.data.map { preferences ->
+        preferences[USERNAME_KEY] ?: "Ajay"
+    }
+
+    val overlayPromptShownFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[OVERLAY_PROMPT_SHOWN_KEY] ?: false
+    }
+
+    val categoriesV2DoneFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[CATEGORIES_V2_DONE_KEY] ?: false
+    }
+
+    val reminderSetupPromptShownFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[REMINDER_SETUP_PROMPT_SHOWN_KEY] ?: false
+    }
+
+    suspend fun setTheme(theme: String) {
+        context.dataStore.edit { preferences ->
+            preferences[THEME_KEY] = theme
+        }
+    }
+
+    suspend fun setAccentColor(colorHex: String) {
+        context.dataStore.edit { preferences ->
+            preferences[ACCENT_COLOR_KEY] = colorHex
+        }
+    }
+
+    suspend fun setVibration(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[VIBRATION_KEY] = enabled
+        }
+    }
+
+    suspend fun setSound(sound: String) {
+        context.dataStore.edit { preferences ->
+            preferences[SOUND_KEY] = sound
+        }
+    }
+
+    suspend fun setDefaultReminderOffset(offset: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[DEFAULT_REMINDER_OFFSET_KEY] = offset
+        }
+    }
+
+    suspend fun setBiometricLock(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[BIOMETRIC_LOCK_KEY] = enabled
+        }
+    }
+
+    suspend fun setFirstDayOfWeek(firstDay: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[FIRST_DAY_OF_WEEK_KEY] = firstDay
+        }
+    }
+
+    suspend fun setTimeFormat24h(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[TIME_FORMAT_24H_KEY] = enabled
+        }
+    }
+
+    suspend fun setUsername(name: String) {
+        context.dataStore.edit { preferences ->
+            preferences[USERNAME_KEY] = name
+        }
+    }
+
+    suspend fun setOverlayPromptShown(shown: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[OVERLAY_PROMPT_SHOWN_KEY] = shown
+        }
+    }
+
+    suspend fun setCategoriesV2Done(done: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[CATEGORIES_V2_DONE_KEY] = done
+        }
+    }
+
+    suspend fun setReminderSetupPromptShown(shown: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[REMINDER_SETUP_PROMPT_SHOWN_KEY] = shown
+        }
+    }
+}

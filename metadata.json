@@ -1,0 +1,6 @@
+{
+  "name": "TASKY",
+  "description": "Premium Offline Task Planner, Calendar & Reminders",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

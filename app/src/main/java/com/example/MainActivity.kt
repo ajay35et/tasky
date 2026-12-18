@@ -1,0 +1,508 @@
+package com.example
+
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import com.example.data.local.AppDatabase
+import com.example.data.preference.SettingsDataStore
+import com.example.data.repository.TaskRepository
+import com.example.ui.TaskFlowNavHost
+import com.example.ui.TaskViewModel
+import com.example.ui.TaskViewModelFactory
+import com.example.ui.components.openBatteryOptimizationSettings
+import com.example.ui.components.openExactAlarmSettings
+import com.example.ui.components.openNotificationSettings
+import com.example.ui.components.openOverlaySettings
+import com.example.ui.theme.BrandAmber
+import com.example.ui.theme.LocalTaskyColors
+import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.OnGoldDark
+import com.example.ui.theme.WinGreen
+
+data class StartupPermissionState(
+    val notificationsGranted: Boolean = false,
+    val exactAlarmsGranted: Boolean = false,
+    val overlayGranted: Boolean = false,
+    val batteryExemptionGranted: Boolean = false
+) {
+    val allGranted: Boolean
+        get() = notificationsGranted && exactAlarmsGranted && overlayGranted && batteryExemptionGranted
+
+    val grantedCount: Int
+        get() = listOf(
+            notificationsGranted,
+            exactAlarmsGranted,
+            overlayGranted,
+            batteryExemptionGranted
+        ).count { it }
+}
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var viewModel: TaskViewModel
+
+    private var permissionState by mutableStateOf(StartupPermissionState())
+    private var splashFinished by mutableStateOf(false)
+    private var showStartupPermissionDialog by mutableStateOf(false)
+    private var permissionDialogDismissedThisSession by mutableStateOf(false)
+    private var notificationPromptAttempted by mutableStateOf(false)
+
+    private val requestNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationPromptAttempted = true
+        refreshPermissionStates()
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val canShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (!canShowRationale) {
+                openNotificationSettings(this)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val database = AppDatabase.getDatabase(applicationContext, lifecycleScope)
+        val settingsDataStore = SettingsDataStore(applicationContext)
+        val repository = TaskRepository(
+            taskDao = database.taskDao(),
+            categoryDao = database.categoryDao(),
+            reminderHistoryDao = database.reminderHistoryDao()
+        )
+
+        val factory = TaskViewModelFactory(repository, settingsDataStore, applicationContext)
+        viewModel = ViewModelProvider(this, factory)[TaskViewModel::class.java]
+
+        refreshPermissionStates()
+
+        setContent {
+            val appTheme by viewModel.theme.collectAsState()
+            val accentHex by viewModel.accentColor.collectAsState()
+
+            MyApplicationTheme(
+                theme = appTheme,
+                customAccentColor = accentHex
+            ) {
+                TaskFlowNavHost(
+                    viewModel = viewModel,
+                    onSplashFinished = {
+                        splashFinished = true
+                        refreshPermissionStates()
+                        if (!permissionState.allGranted && !permissionDialogDismissedThisSession) {
+                            showStartupPermissionDialog = true
+                        }
+                    }
+                )
+
+                if (splashFinished && showStartupPermissionDialog) {
+                    StartupPermissionsDialog(
+                        state = permissionState,
+                        onRequestNotifications = { requestNotificationsPermission() },
+                        onRequestExactAlarms = { requestExactAlarmPermission() },
+                        onRequestOverlay = { requestOverlayPermission() },
+                        onRequestBatteryExemption = { requestBatteryOptimizationExemption() },
+                        onDismiss = {
+                            permissionDialogDismissedThisSession = true
+                            showStartupPermissionDialog = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionStates()
+    }
+
+    private fun refreshPermissionStates() {
+        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED &&
+                NotificationManagerCompat.from(this).areNotificationsEnabled()
+        } else {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }
+
+        val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val exactAlarmsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+
+        val overlayGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(this)
+        } else {
+            true
+        }
+
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val batteryExemptionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            powerManager.isIgnoringBatteryOptimizations(packageName)
+        } else {
+            true
+        }
+
+        permissionState = StartupPermissionState(
+            notificationsGranted = notificationsGranted,
+            exactAlarmsGranted = exactAlarmsGranted,
+            overlayGranted = overlayGranted,
+            batteryExemptionGranted = batteryExemptionGranted
+        )
+    }
+
+    private fun requestNotificationsPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val runtimeGranted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!runtimeGranted) {
+                val canShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+                if (!notificationPromptAttempted || canShowRationale) {
+                    requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    openNotificationSettings(this)
+                }
+            } else {
+                openNotificationSettings(this)
+            }
+        } else {
+            openNotificationSettings(this)
+        }
+    }
+
+    private fun requestExactAlarmPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                )
+            } catch (_: Exception) {
+                openExactAlarmSettings(this)
+            }
+        } else {
+            openExactAlarmSettings(this)
+        }
+    }
+
+    private fun requestOverlayPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                )
+            } catch (_: Exception) {
+                openOverlaySettings(this)
+            }
+        } else {
+            openOverlaySettings(this)
+        }
+    }
+
+    private fun requestBatteryOptimizationExemption() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                )
+            } catch (_: Exception) {
+                openBatteryOptimizationSettings(this)
+            }
+        } else {
+            openBatteryOptimizationSettings(this)
+        }
+    }
+}
+
+private data class PermissionStepItem(
+    val stepNumber: Int,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val isGranted: Boolean,
+    val onGrantClick: () -> Unit
+)
+
+@Composable
+private fun StartupPermissionsDialog(
+    state: StartupPermissionState,
+    onRequestNotifications: () -> Unit,
+    onRequestExactAlarms: () -> Unit,
+    onRequestOverlay: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val taskyColors = LocalTaskyColors.current
+    val accentColor = MaterialTheme.colorScheme.primary
+
+    val steps = listOf(
+        PermissionStepItem(
+            stepNumber = 1,
+            title = "Notifications",
+            subtitle = "Deliver task reminders and sound alerts",
+            icon = Icons.Filled.NotificationsActive,
+            isGranted = state.notificationsGranted,
+            onGrantClick = onRequestNotifications
+        ),
+        PermissionStepItem(
+            stepNumber = 2,
+            title = "Exact Alarms",
+            subtitle = "Fire reminders at the exact scheduled minute",
+            icon = Icons.Filled.Alarm,
+            isGranted = state.exactAlarmsGranted,
+            onGrantClick = onRequestExactAlarms
+        ),
+        PermissionStepItem(
+            stepNumber = 3,
+            title = "Display Over Other Apps",
+            subtitle = "Show floating & full-screen reminder popups",
+            icon = Icons.Filled.Layers,
+            isGranted = state.overlayGranted,
+            onGrantClick = onRequestOverlay
+        ),
+        PermissionStepItem(
+            stepNumber = 4,
+            title = "Battery Optimization",
+            subtitle = "Keep alarms active when the phone is idle",
+            icon = Icons.Filled.BatteryChargingFull,
+            isGranted = state.batteryExemptionGranted,
+            onGrantClick = onRequestBatteryExemption
+        )
+    )
+
+    val nextPendingStep = steps.firstOrNull { !it.isGranted }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = taskyColors.cardElevated,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Required permissions",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (state.allGranted) WinGreen.copy(alpha = 0.18f) else accentColor.copy(alpha = 0.18f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (state.allGranted) WinGreen.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Text(
+                            text = "${state.grantedCount}/4",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (state.allGranted) WinGreen else accentColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = if (state.allGranted) {
+                        "All permissions are active. Your reminders will fire reliably."
+                    } else {
+                        "Complete each step below so reminders and overlays never get skipped."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = taskyColors.textSecondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                steps.forEach { step ->
+                    val isNextActive = nextPendingStep?.stepNumber == step.stepNumber
+                    val rowBorder = when {
+                        step.isGranted -> WinGreen.copy(alpha = 0.35f)
+                        isNextActive -> accentColor.copy(alpha = 0.75f)
+                        else -> taskyColors.hairlineSoft
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(taskyColors.cardSubtle, RoundedCornerShape(18.dp))
+                            .border(1.dp, rowBorder, RoundedCornerShape(18.dp))
+                            .clickable(enabled = !step.isGranted, onClick = step.onGrantClick)
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                            .testTag("startup_permission_step_${step.stepNumber}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .background(
+                                    color = if (step.isGranted) WinGreen.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.14f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = step.icon,
+                                contentDescription = step.title,
+                                tint = if (step.isGranted) WinGreen else accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${step.stepNumber}. ${step.title}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = step.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = taskyColors.textSecondary
+                            )
+                        }
+
+                        PermissionStatusChip(isGranted = step.isGranted)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (nextPendingStep != null) {
+                        nextPendingStep.onGrantClick()
+                    } else {
+                        onDismiss()
+                    }
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (state.allGranted) WinGreen else accentColor,
+                    contentColor = OnGoldDark
+                ),
+                modifier = Modifier.testTag("startup_permission_primary_button")
+            ) {
+                Text(
+                    text = if (nextPendingStep != null) {
+                        "Grant ${nextPendingStep.title}"
+                    } else {
+                        "All set! Continue"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            if (!state.allGranted) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("startup_permission_later_button")
+                ) {
+                    Text("Later", color = taskyColors.textSecondary)
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun PermissionStatusChip(isGranted: Boolean) {
+    val bgColor = if (isGranted) Color(0xFF113601) else BrandAmber.copy(alpha = 0.16f)
+    val textColor = if (isGranted) WinGreen else BrandAmber
+    val borderColor = if (isGranted) WinGreen.copy(alpha = 0.45f) else BrandAmber.copy(alpha = 0.45f)
+
+    Row(
+        modifier = Modifier
+            .background(bgColor, CircleShape)
+            .border(1.dp, borderColor, CircleShape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = if (isGranted) Icons.Filled.CheckCircle else Icons.Filled.Schedule,
+            contentDescription = if (isGranted) "Granted" else "Pending",
+            tint = textColor,
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = if (isGranted) "Granted" else "Pending",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = textColor,
+            maxLines = 1
+        )
+    }
+}
