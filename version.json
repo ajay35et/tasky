@@ -1,0 +1,8 @@
+{
+  "latestVersionCode": 1,
+  "latestVersionName": "1.0",
+  "apkUrl": "https://github.com/<GITHUB_USER>/<REPO_NAME>/releases/download/v1.0/app-release.apk",
+  "changelog": "• Initial stable release of Tasky",
+  "forceUpdate": false,
+  "isPrerelease": false
+}
