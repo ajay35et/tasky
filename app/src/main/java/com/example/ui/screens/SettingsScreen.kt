@@ -34,7 +34,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
 import com.example.ui.TaskViewModel
+import com.example.ui.UpdateUiState
 import com.example.ui.components.checkReminderHealth
 import com.example.ui.components.openBatteryOptimizationSettings
 import com.example.ui.components.openExactAlarmSettings
@@ -45,6 +47,8 @@ import com.example.ui.theme.*
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +63,10 @@ fun SettingsScreen(
     val firstDayPref by viewModel.firstDayOfWeek.collectAsState()
     val isBiometricEnabled by viewModel.biometricLock.collectAsState()
     val username by viewModel.username.collectAsState()
+    val betaTesterEnabled by viewModel.betaTesterEnabled.collectAsState()
+    val autoUpdateNotificationsEnabled by viewModel.autoUpdateNotificationsEnabled.collectAsState()
+    val lastUpdateCheckTime by viewModel.lastUpdateCheckTime.collectAsState()
+    val updateUiState by viewModel.updateUiState.collectAsState()
 
     val accentColor = MaterialTheme.colorScheme.primary
     val taskyColors = LocalTaskyColors.current
@@ -692,8 +700,191 @@ fun SettingsScreen(
                 }
             }
 
-            // Clear Reminder Logs (Danger)
+            // App Updates (GitHub Releases Stable vs Beta Tester)
             TaskyStaggeredReveal(index = 6) {
+                var updatesExpanded by remember { mutableStateOf(false) }
+                val updatesArrowRotation by animateFloatAsState(
+                    targetValue = if (updatesExpanded) 180f else 0f,
+                    label = "updates_arrow_rotation"
+                )
+                val isCheckingUpdates = updateUiState is UpdateUiState.Checking
+
+                TaskyCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { updatesExpanded = !updatesExpanded }
+                            .padding(vertical = 4.dp)
+                            .testTag("app_updates_dropdown_header"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TaskySectionHeader(
+                            title = "App updates",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TaskyStatusPill(
+                                text = if (betaTesterEnabled) "Beta" else "Stable",
+                                color = if (betaTesterEnabled) InfoBlue else accentColor
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (updatesExpanded) "Collapse app updates" else "Expand app updates",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .rotate(updatesArrowRotation)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = updatesExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val lastCheckedText = remember(lastUpdateCheckTime) {
+                                if (lastUpdateCheckTime > 0L) {
+                                    "Last checked ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(lastUpdateCheckTime))}"
+                                } else {
+                                    "Not checked yet"
+                                }
+                            }
+                            Text(
+                                text = "Installed: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • $lastCheckedText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = taskyColors.textSecondary
+                            )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Beta tester toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    TaskyIconBadge(
+                                        icon = Icons.Filled.Science,
+                                        tint = InfoBlue,
+                                        contentDescription = "Beta tester"
+                                    )
+                                    Column {
+                                        Text("Beta tester", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            "Get early pre-release builds from version_beta.json",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = taskyColors.textSecondary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TaskySwitch(
+                                    checked = betaTesterEnabled,
+                                    onCheckedChange = { viewModel.updateBetaTester(it) },
+                                    accentColor = InfoBlue
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+                            HorizontalDivider(color = taskyColors.hairlineSoft)
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Background update notifications toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    TaskyIconBadge(
+                                        icon = Icons.Filled.NotificationsActive,
+                                        tint = accentColor,
+                                        contentDescription = "Update alerts"
+                                    )
+                                    Column {
+                                        Text("Background update alerts", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            "Notify automatically when a new release is published",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = taskyColors.textSecondary
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TaskySwitch(
+                                    checked = autoUpdateNotificationsEnabled,
+                                    onCheckedChange = { viewModel.updateAutoUpdateNotifications(it) },
+                                    accentColor = accentColor
+                                )
+                            }
+
+                            when (val state = updateUiState) {
+                                is UpdateUiState.UpToDate -> if (state.manual) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "You're on the latest ${if (state.checkedBeta) "Beta" else "Stable"} version (v${state.currentVersionName}).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = taskyColors.winGreen
+                                    )
+                                }
+                                is UpdateUiState.NotConfigured -> if (state.manual) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "Set GITHUB_USER and REPO_NAME in AppUpdateModels.kt to connect your GitHub Releases feed.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = BrandAmber
+                                    )
+                                }
+                                is UpdateUiState.Error -> if (state.manual) {
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DangerCrimson
+                                    )
+                                }
+                                else -> Unit
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            TaskyPrimaryButton(
+                                text = if (isCheckingUpdates) "Checking GitHub..." else "Check for updates",
+                                onClick = {
+                                    if (!isCheckingUpdates) {
+                                        viewModel.checkForUpdates(isManual = true, force = true)
+                                    }
+                                },
+                                icon = Icons.Filled.SystemUpdate,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("check_updates_button")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Clear Reminder Logs (Danger)
+            TaskyStaggeredReveal(index = 7) {
                 TaskyCard(
                     onClick = { showClearHistoryDialog = true },
                     borderColor = DangerCrimson.copy(alpha = 0.45f)

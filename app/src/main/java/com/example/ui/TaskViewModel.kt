@@ -13,12 +13,33 @@ import com.example.data.model.Task
 import com.example.data.preference.SettingsDataStore
 import com.example.data.preference.SnoozeStorage
 import com.example.data.repository.TaskRepository
+import com.example.data.update.AppUpdateChecker
+import com.example.data.update.AppUpdateScheduler
+import com.example.data.update.GitHubReleaseVersion
+import com.example.data.update.UpdateCheckResult
 import com.example.receiver.TaskAlarmScheduler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+sealed class UpdateUiState {
+    data object Idle : UpdateUiState()
+    data class Checking(val manual: Boolean) : UpdateUiState()
+    data class Available(
+        val release: GitHubReleaseVersion,
+        val isBetaChannel: Boolean,
+        val manual: Boolean
+    ) : UpdateUiState()
+    data class UpToDate(
+        val currentVersionName: String,
+        val checkedBeta: Boolean,
+        val manual: Boolean
+    ) : UpdateUiState()
+    data class NotConfigured(val manual: Boolean) : UpdateUiState()
+    data class Error(val message: String, val manual: Boolean) : UpdateUiState()
+}
 
 data class NextReminderInfo(
     val task: Task,
@@ -155,6 +176,12 @@ class TaskViewModel(
     val username = settingsDataStore.usernameFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "Ajay")
     val overlayPromptShown = settingsDataStore.overlayPromptShownFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val reminderSetupPromptShown = settingsDataStore.reminderSetupPromptShownFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val betaTesterEnabled = settingsDataStore.betaTesterFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val autoUpdateNotificationsEnabled = settingsDataStore.autoUpdateNotificationsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val lastUpdateCheckTime = settingsDataStore.lastUpdateCheckTimeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
+    private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
 
     // Filtered Tasks
     val filteredTasks: StateFlow<List<Task>> = combine(
@@ -550,6 +577,98 @@ class TaskViewModel(
             settingsDataStore.setReminderSetupPromptShown(true)
             settingsDataStore.setOverlayPromptShown(true)
         }
+    }
+
+    fun updateBetaTester(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setBetaTester(enabled)
+            settingsDataStore.setLastNotifiedVersionCode(0)
+            checkForUpdates(isManual = false, force = true)
+        }
+    }
+
+    fun updateAutoUpdateNotifications(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsDataStore.setAutoUpdateNotifications(enabled)
+            if (enabled) {
+                AppUpdateScheduler.schedulePeriodicCheck(context)
+            } else {
+                AppUpdateScheduler.cancelPeriodicCheck(context)
+            }
+        }
+    }
+
+    fun syncUpdateSchedule() {
+        viewModelScope.launch {
+            val enabled = settingsDataStore.autoUpdateNotificationsFlow.first()
+            if (enabled) {
+                AppUpdateScheduler.schedulePeriodicCheck(context)
+            } else {
+                AppUpdateScheduler.cancelPeriodicCheck(context)
+            }
+        }
+    }
+
+    fun checkForUpdates(isManual: Boolean = true, force: Boolean = true) {
+        viewModelScope.launch {
+            if (_updateUiState.value is UpdateUiState.Checking) return@launch
+
+            val now = System.currentTimeMillis()
+            if (!isManual && !force) {
+                val lastCheck = settingsDataStore.lastUpdateCheckTimeFlow.first()
+                if (now - lastCheck < 6 * 60 * 60 * 1000L) {
+                    return@launch
+                }
+            }
+
+            _updateUiState.value = UpdateUiState.Checking(manual = isManual)
+            val isBeta = settingsDataStore.betaTesterFlow.first()
+            val result = AppUpdateChecker.checkForUpdate(isBetaTester = isBeta)
+
+            if (result !is UpdateCheckResult.NotConfigured) {
+                settingsDataStore.setLastUpdateCheckTime(System.currentTimeMillis())
+            }
+
+            _updateUiState.value = when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    settingsDataStore.setLastNotifiedVersionCode(result.release.latestVersionCode)
+                    UpdateUiState.Available(
+                        release = result.release,
+                        isBetaChannel = result.fromBetaChannel,
+                        manual = isManual
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    if (isManual) {
+                        UpdateUiState.UpToDate(
+                            currentVersionName = result.currentVersionName,
+                            checkedBeta = result.checkedBetaChannel,
+                            manual = true
+                        )
+                    } else {
+                        UpdateUiState.Idle
+                    }
+                }
+                UpdateCheckResult.NotConfigured -> {
+                    if (isManual) UpdateUiState.NotConfigured(manual = true) else UpdateUiState.Idle
+                }
+                is UpdateCheckResult.Error -> {
+                    if (isManual) {
+                        UpdateUiState.Error(message = result.message, manual = true)
+                    } else {
+                        UpdateUiState.Idle
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val current = _updateUiState.value
+        if (current is UpdateUiState.Available && current.release.forceUpdate) {
+            return
+        }
+        _updateUiState.value = UpdateUiState.Idle
     }
 
     private fun updateWidget() {

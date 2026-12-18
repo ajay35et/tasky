@@ -48,9 +48,12 @@ import androidx.lifecycle.lifecycleScope
 import com.example.data.local.AppDatabase
 import com.example.data.preference.SettingsDataStore
 import com.example.data.repository.TaskRepository
+import com.example.data.update.AppUpdateNotificationHelper
 import com.example.ui.TaskFlowNavHost
 import com.example.ui.TaskViewModel
 import com.example.ui.TaskViewModelFactory
+import com.example.ui.UpdateUiState
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.openBatteryOptimizationSettings
 import com.example.ui.components.openExactAlarmSettings
 import com.example.ui.components.openNotificationSettings
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
     private var showStartupPermissionDialog by mutableStateOf(false)
     private var permissionDialogDismissedThisSession by mutableStateOf(false)
     private var notificationPromptAttempted by mutableStateOf(false)
+    private var openedFromUpdateNotification by mutableStateOf(false)
 
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -120,11 +124,30 @@ class MainActivity : ComponentActivity() {
         val factory = TaskViewModelFactory(repository, settingsDataStore, applicationContext)
         viewModel = ViewModelProvider(this, factory)[TaskViewModel::class.java]
 
+        openedFromUpdateNotification = intent?.getBooleanExtra(
+            AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_CHECK,
+            false
+        ) == true
+
+        viewModel.syncUpdateSchedule()
         refreshPermissionStates()
 
         setContent {
             val appTheme by viewModel.theme.collectAsState()
             val accentHex by viewModel.accentColor.collectAsState()
+            val updateUiState by viewModel.updateUiState.collectAsState()
+
+            LaunchedEffect(splashFinished, openedFromUpdateNotification) {
+                if (splashFinished) {
+                    viewModel.checkForUpdates(
+                        isManual = openedFromUpdateNotification,
+                        force = openedFromUpdateNotification
+                    )
+                    if (openedFromUpdateNotification) {
+                        openedFromUpdateNotification = false
+                    }
+                }
+            }
 
             MyApplicationTheme(
                 theme = appTheme,
@@ -154,7 +177,24 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+
+                val availableState = updateUiState as? UpdateUiState.Available
+                if (splashFinished && availableState != null && !showStartupPermissionDialog) {
+                    AppUpdateDialog(
+                        release = availableState.release,
+                        isBetaChannel = availableState.isBetaChannel,
+                        onDismiss = { viewModel.dismissUpdateDialog() }
+                    )
+                }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_CHECK, false)) {
+            openedFromUpdateNotification = true
         }
     }
 

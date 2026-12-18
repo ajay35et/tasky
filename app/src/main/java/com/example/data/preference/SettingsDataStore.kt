@@ -24,6 +24,10 @@ class SettingsDataStore(private val context: Context) {
         val OVERLAY_PROMPT_SHOWN_KEY = booleanPreferencesKey("overlay_prompt_shown")
         val CATEGORIES_V2_DONE_KEY = booleanPreferencesKey("categories_v2_done")
         val REMINDER_SETUP_PROMPT_SHOWN_KEY = booleanPreferencesKey("reminder_setup_prompt_shown")
+        val BETA_TESTER_KEY = booleanPreferencesKey("beta_tester_enabled")
+        val AUTO_UPDATE_NOTIFICATIONS_KEY = booleanPreferencesKey("auto_update_notifications_enabled")
+        val LAST_NOTIFIED_VERSION_CODE_KEY = intPreferencesKey("last_notified_version_code")
+        val LAST_UPDATE_CHECK_TIME_KEY = longPreferencesKey("last_update_check_time")
     }
 
     val themeFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -72,6 +76,22 @@ class SettingsDataStore(private val context: Context) {
 
     val reminderSetupPromptShownFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[REMINDER_SETUP_PROMPT_SHOWN_KEY] ?: false
+    }
+
+    val betaTesterFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[BETA_TESTER_KEY] ?: false
+    }
+
+    val autoUpdateNotificationsFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[AUTO_UPDATE_NOTIFICATIONS_KEY] ?: true
+    }
+
+    val lastNotifiedVersionCodeFlow: Flow<Int> = context.dataStore.data.map { preferences ->
+        preferences[LAST_NOTIFIED_VERSION_CODE_KEY] ?: 0
+    }
+
+    val lastUpdateCheckTimeFlow: Flow<Long> = context.dataStore.data.map { preferences ->
+        preferences[LAST_UPDATE_CHECK_TIME_KEY] ?: 0L
     }
 
     suspend fun setTheme(theme: String) {
@@ -143,6 +163,30 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setReminderSetupPromptShown(shown: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[REMINDER_SETUP_PROMPT_SHOWN_KEY] = shown
+        }
+    }
+
+    suspend fun setBetaTester(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[BETA_TESTER_KEY] = enabled
+        }
+    }
+
+    suspend fun setAutoUpdateNotifications(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[AUTO_UPDATE_NOTIFICATIONS_KEY] = enabled
+        }
+    }
+
+    suspend fun setLastNotifiedVersionCode(versionCode: Int) {
+        context.dataStore.edit { preferences ->
+            preferences[LAST_NOTIFIED_VERSION_CODE_KEY] = versionCode
+        }
+    }
+
+    suspend fun setLastUpdateCheckTime(timestampMillis: Long) {
+        context.dataStore.edit { preferences ->
+            preferences[LAST_UPDATE_CHECK_TIME_KEY] = timestampMillis
         }
     }
 }
