@@ -69,7 +69,7 @@ jobs:
         if: steps.check_asset.outputs.has_apk != 'true'
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease -x lintVitalRelease --no-daemon
+        ./gradlew assembleRelease --no-daemon
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
