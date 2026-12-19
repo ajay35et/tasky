@@ -1,13 +1,8 @@
 package com.example.ui.theme
 
 import android.provider.Settings
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -20,12 +15,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.ListAlt
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.ListAlt
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,18 +29,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.CategoryIcon
 import kotlinx.coroutines.delay
 
 @Composable
@@ -71,8 +69,8 @@ fun Modifier.taskyPressScale(
     val animationsEnabled = rememberAnimationsEnabled()
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && animationsEnabled) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (isPressed && enabled && animationsEnabled) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
         label = "press_scale"
     )
     this.graphicsLayer {
@@ -92,19 +90,19 @@ fun TaskyStaggeredReveal(
 
     LaunchedEffect(animationsEnabled) {
         if (animationsEnabled && !shown) {
-            delay((index.coerceAtMost(8) * 60).toLong())
+            delay((index.coerceAtMost(7) * 45).toLong())
             shown = true
         }
     }
 
     val alpha by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(durationMillis = if (animationsEnabled) 260 else 0),
+        animationSpec = tween(durationMillis = if (animationsEnabled) 220 else 0),
         label = "stagger_alpha"
     )
     val offsetY by animateDpAsState(
-        targetValue = if (shown) 0.dp else 12.dp,
-        animationSpec = tween(durationMillis = if (animationsEnabled) 260 else 0),
+        targetValue = if (shown) 0.dp else 10.dp,
+        animationSpec = tween(durationMillis = if (animationsEnabled) 220 else 0),
         label = "stagger_y"
     )
 
@@ -118,59 +116,14 @@ fun TaskyStaggeredReveal(
     }
 }
 
-@Composable
-fun TaskyAnimatedNumber(
-    targetValue: Int,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier,
-    suffix: String = ""
-) {
-    val animationsEnabled = rememberAnimationsEnabled()
-    val animatedInt by animateIntAsState(
-        targetValue = targetValue,
-        animationSpec = tween(
-            durationMillis = if (animationsEnabled) 600 else 0,
-            easing = EaseInOutSine
-        ),
-        label = "count_up"
-    )
-
-    if (!animationsEnabled) {
-        Text(
-            text = "$targetValue$suffix",
-            style = style.tnum(),
-            color = color,
-            modifier = modifier
-        )
-    } else {
-        AnimatedContent(
-            targetState = animatedInt,
-            transitionSpec = {
-                (slideInVertically(animationSpec = tween(200)) { it / 2 } + fadeIn(tween(200)))
-                    .togetherWith(slideOutVertically(animationSpec = tween(200)) { -it / 2 } + fadeOut(tween(140)))
-            },
-            label = "number_slide",
-            modifier = modifier
-        ) { value ->
-            Text(
-                text = "$value$suffix",
-                style = style.tnum(),
-                color = color,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TaskyCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = LocalTaskyColors.current.hairlineSoft,
-    cornerRadius: Dp = 24.dp,
+    containerColor: Color = LocalTaskyColors.current.card,
+    borderColor: Color = LocalTaskyColors.current.divider,
+    cornerRadius: Dp = 28.dp,
+    elevation: Dp = 0.dp,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -178,63 +131,25 @@ fun TaskyCard(
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val interactionSource = remember { MutableInteractionSource() }
-    val baseModifier = if (onClick != null || onLongClick != null) {
-        modifier
-            .taskyPressScale(interactionSource)
-            .clip(shape)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = ripple(),
-                onClick = { onClick?.invoke() },
-                onLongClick = onLongClick
-            )
-    } else {
-        modifier
-    }
-
-    Card(
-        modifier = baseModifier,
-        shape = shape,
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, borderColor)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(contentPadding),
-            content = content
-        )
-    }
-}
-
-@Composable
-fun TaskyPosterCard(
-    modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
-    onClick: (() -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val shape = RoundedCornerShape(26.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-    val taskyColors = LocalTaskyColors.current
     val baseModifier = modifier
-        .let { if (onClick != null) it.taskyPressScale(interactionSource) else it }
-        .clip(shape)
-        .background(
-            brush = Brush.verticalGradient(listOf(PosterTop, PosterMid, PosterBottom)),
-            shape = shape
-        )
-        .border(1.dp, taskyColors.hairlineMedium, shape)
+        .let { if (elevation > 0.dp) it.shadow(elevation, shape, clip = false) else it }
         .let {
-            if (onClick != null) {
-                it.clickable(
-                    interactionSource = interactionSource,
-                    indication = ripple(),
-                    onClick = onClick
-                )
-            } else it
+            if (onClick != null || onLongClick != null) {
+                it
+                    .taskyPressScale(interactionSource)
+                    .clip(shape)
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(),
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick
+                    )
+            } else {
+                it.clip(shape)
+            }
         }
+        .background(containerColor, shape)
+        .border(1.dp, borderColor, shape)
 
     Column(
         modifier = baseModifier.padding(contentPadding),
@@ -243,82 +158,113 @@ fun TaskyPosterCard(
 }
 
 @Composable
-fun TaskyScreenHeader(
-    eyebrow: String,
-    title: String,
-    modifier: Modifier = Modifier,
-    trailing: (@Composable () -> Unit)? = null
+fun TaskySectionLabel(
+    text: String,
+    modifier: Modifier = Modifier
 ) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            letterSpacing = 1.2.sp
+        ),
+        color = LocalTaskyColors.current.muted,
+        modifier = modifier.padding(horizontal = 4.dp)
+    )
+}
+
+@Composable
+fun TaskyChip(
+    label: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = LocalTaskyColors.current.cardSubtle,
+    contentColor: Color = LocalTaskyColors.current.ink,
+    borderColor: Color = Color.Transparent,
+    leadingIcon: ImageVector? = null,
+    showDot: Boolean = false,
+    dotColor: Color = contentColor,
+    onClick: (() -> Unit)? = null
+) {
+    val shape = CircleShape
+    val clickMod = if (onClick != null) {
+        Modifier
+            .minimumInteractiveComponentSize()
+            .clip(shape)
+            .clickable(onClick = onClick)
+    } else {
+        Modifier.clip(shape)
+    }
+
     Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        modifier = modifier
+            .then(clickMod)
+            .background(containerColor, shape)
+            .let { if (borderColor != Color.Transparent) it.border(1.dp, borderColor, shape) else it }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = eyebrow,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        if (showDot) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(dotColor, CircleShape)
             )
         }
-        if (trailing != null) {
-            Spacer(modifier = Modifier.width(12.dp))
-            trailing()
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.sp,
+                fontSize = 12.sp
+            ),
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-fun TaskySectionHeader(
-    title: String,
+fun TaskyToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    trailingText: String? = null,
-    onTrailingClick: (() -> Unit)? = null
+    accentColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val taskyColors = LocalTaskyColors.current
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(16.dp)
-                    .background(MaterialTheme.colorScheme.primary, shape = CircleShape)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-        }
-        if (trailingText != null) {
-            val textModifier = if (onTrailingClick != null) {
-                Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onTrailingClick)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            } else Modifier
-            Text(
-                text = trailingText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (onTrailingClick != null) MaterialTheme.colorScheme.primary else taskyColors.textSecondary,
-                modifier = textModifier
-            )
-        }
-    }
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = accentColor,
+            checkedBorderColor = accentColor,
+            uncheckedThumbColor = Color.White,
+            uncheckedTrackColor = if (taskyColors.isDark) taskyColors.outline else Color(0xFFD9D5EA),
+            uncheckedBorderColor = Color.Transparent
+        )
+    )
 }
+
+@Composable
+fun TaskySwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = MaterialTheme.colorScheme.primary
+) = TaskyToggle(checked, onCheckedChange, modifier, accentColor)
 
 @Composable
 fun TaskyPrimaryButton(
@@ -326,44 +272,28 @@ fun TaskyPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    icon: ImageVector? = null
+    icon: ImageVector? = null,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val taskyColors = LocalTaskyColors.current
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val glowModifier = if (enabled) {
-        Modifier.drawBehind {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        BrandAmber.copy(alpha = 0.28f),
-                        Color.Transparent
-                    ),
-                    center = Offset(size.width / 2f, size.height / 2f),
-                    radius = size.maxDimension * 0.65f
-                ),
-                radius = size.maxDimension * 0.65f,
-                center = Offset(size.width / 2f, size.height / 2f)
-            )
-        }
-    } else Modifier
-
     Button(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
         shape = CircleShape,
         modifier = modifier
-            .height(56.dp)
-            .then(glowModifier)
+            .height(52.dp)
             .taskyPressScale(interactionSource, enabled = enabled),
         colors = ButtonDefaults.buttonColors(
-            containerColor = primaryColor,
-            contentColor = OnGoldDark,
-            disabledContainerColor = taskyColors.cardElevated,
-            disabledContentColor = taskyColors.disabledText
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = taskyColors.cardSubtle,
+            disabledContentColor = taskyColors.muted
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -371,14 +301,16 @@ fun TaskyPrimaryButton(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-            maxLines = 1
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-fun TaskyOutlinedButton(
+fun TaskyOutlineButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -393,13 +325,14 @@ fun TaskyOutlinedButton(
         interactionSource = interactionSource,
         shape = CircleShape,
         modifier = modifier
-            .height(52.dp)
+            .height(50.dp)
             .taskyPressScale(interactionSource, enabled = enabled),
-        border = BorderStroke(1.dp, taskyColors.hairlineStrong),
+        border = BorderStroke(1.2.dp, taskyColors.outline),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onBackground
-        )
+            contentColor = taskyColors.ink
+        ),
+        contentPadding = PaddingValues(horizontal = 18.dp)
     ) {
         if (icon != null) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -407,11 +340,22 @@ fun TaskyOutlinedButton(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
+
+@Composable
+fun TaskyOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null
+) = TaskyOutlineButton(text, onClick, modifier, enabled, icon)
 
 @Composable
 fun TaskyDangerButton(
@@ -426,11 +370,11 @@ fun TaskyDangerButton(
         interactionSource = interactionSource,
         shape = CircleShape,
         modifier = modifier
-            .height(52.dp)
+            .height(50.dp)
             .taskyPressScale(interactionSource),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaroonFill,
-            contentColor = WarmWhite
+            containerColor = TaskyDanger,
+            contentColor = Color.White
         ),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
     ) {
@@ -440,238 +384,396 @@ fun TaskyDangerButton(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             maxLines = 1
         )
     }
 }
 
 @Composable
-fun TaskyStatusPill(
-    text: String,
-    color: Color,
+fun TaskyIconCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showPulseDot: Boolean = false,
-    onClick: (() -> Unit)? = null
+    containerColor: Color = LocalTaskyColors.current.card,
+    contentColor: Color = LocalTaskyColors.current.ink,
+    borderColor: Color = LocalTaskyColors.current.divider,
+    showDot: Boolean = false,
+    dotColor: Color = TaskyDanger,
+    visualSize: Dp = 44.dp
 ) {
-    val animationsEnabled = rememberAnimationsEnabled()
-    val dotAlpha = if (showPulseDot && animationsEnabled) {
-        val transition = rememberInfiniteTransition(label = "pill_pulse")
-        val a by transition.animateFloat(
-            initialValue = 0.4f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = EaseInOutSine),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "pill_pulse_alpha"
-        )
-        a
-    } else {
-        1f
-    }
-
-    val shape = CircleShape
-    val clickMod = if (onClick != null) {
-        Modifier
-            .minimumInteractiveComponentSize()
-            .clip(shape)
-            .clickable(onClick = onClick)
-    } else {
-        Modifier
-    }
-
-    Row(
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
         modifier = modifier
-            .then(clickMod)
-            .background(color.copy(alpha = 0.16f), shape = shape)
-            .border(1.dp, color.copy(alpha = 0.35f), shape = shape)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .taskyPressScale(interactionSource)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 24.dp),
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        if (showPulseDot) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(color.copy(alpha = dotAlpha), shape = CircleShape)
+        Box(
+            modifier = Modifier
+                .size(visualSize)
+                .background(containerColor, CircleShape)
+                .border(1.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
             )
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp)
+                        .size(8.dp)
+                        .background(dotColor, CircleShape)
+                        .border(1.5.dp, containerColor, CircleShape)
+                )
+            }
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            maxLines = 1,
-            softWrap = false
-        )
     }
 }
 
 @Composable
-fun TaskyIconBadge(
-    icon: ImageVector,
-    tint: Color,
-    contentDescription: String?,
+fun CategoryPastelIcon(
+    categoryName: String,
     modifier: Modifier = Modifier,
-    size: Dp = 42.dp
+    size: Dp = 40.dp,
+    cornerRadius: Dp = 14.dp,
+    backgroundColor: Color = pastelColorForCategory(categoryName)
 ) {
-    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
             .size(size)
-            .background(tint.copy(alpha = 0.16f), shape = shape)
-            .border(1.dp, tint.copy(alpha = 0.25f), shape = shape),
+            .background(backgroundColor, RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(size * 0.52f)
+        CategoryIcon(
+            categoryName = categoryName,
+            size = size * 0.62f,
+            animated = false
         )
     }
 }
 
 @Composable
-fun TaskySwitch(
+fun taskyShimmerBrush(): Brush {
+    val taskyColors = LocalTaskyColors.current
+    val base = taskyColors.cardSubtle
+    val highlight = if (taskyColors.isDark) taskyColors.outline.copy(alpha = 0.5f) else Color.White
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val translate by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_offset"
+    )
+    return Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset.Zero,
+        end = Offset(translate, translate)
+    )
+}
+
+@Composable
+fun TaskyCircularCheckbox(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = MaterialTheme.colorScheme.primary
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    uncheckedBorder: Color = LocalTaskyColors.current.outline,
+    checkmarkColor: Color = MaterialTheme.colorScheme.onPrimary
 ) {
     val taskyColors = LocalTaskyColors.current
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = OnGoldDark,
-            checkedTrackColor = accentColor,
-            checkedBorderColor = accentColor,
-            uncheckedThumbColor = MutedGrey,
-            uncheckedTrackColor = taskyColors.cardSubtle,
-            uncheckedBorderColor = taskyColors.hairlineMedium
-        )
+    val bgColor by animateColorAsState(
+        targetValue = if (checked) accentColor else Color.Transparent,
+        animationSpec = tween(180),
+        label = "checkbox_bg"
     )
-}
-
-@Composable
-fun TaskySlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    valueRange: ClosedFloatingPointRange<Float> = 0f..1f
-) {
-    val taskyColors = LocalTaskyColors.current
-    Slider(
-        value = value,
-        onValueChange = onValueChange,
-        valueRange = valueRange,
-        modifier = modifier,
-        colors = SliderDefaults.colors(
-            thumbColor = MaterialTheme.colorScheme.primary,
-            activeTrackColor = taskyColors.amber,
-            inactiveTrackColor = taskyColors.glassFill
-        )
-    )
-}
-
-@Composable
-fun taskyShimmerBrush(
-    showShimmer: Boolean = true,
-    targetValue: Float = 1000f
-): Brush {
-    val animationsEnabled = rememberAnimationsEnabled()
-    val taskyColors = LocalTaskyColors.current
-    val base = MaterialTheme.colorScheme.surface
-    val highlight = taskyColors.cardElevated
-
-    return if (showShimmer && animationsEnabled) {
-        val transition = rememberInfiniteTransition(label = "shimmer_transition")
-        val translateAnim by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = targetValue,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "shimmer_anim"
-        )
-        Brush.linearGradient(
-            colors = listOf(base, highlight, base),
-            start = Offset.Zero,
-            end = Offset(x = translateAnim, y = translateAnim)
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(base, base),
-            start = Offset.Zero,
-            end = Offset.Zero
-        )
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onToggle),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .background(bgColor, CircleShape)
+                .border(
+                    width = if (checked) 0.dp else 1.8.dp,
+                    color = if (checked) Color.Transparent else if (taskyColors.isDark) uncheckedBorder else uncheckedBorder,
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Completed",
+                    tint = checkmarkColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
 enum class TaskyTab {
-    HOME, CALENDAR, TASKS
+    HOME, CALENDAR, TASKS, SETTINGS
 }
 
 @Composable
-fun TaskyBottomBar(
+fun TaskyPillNavBar(
     currentTab: TaskyTab,
     onNavigateToHome: () -> Unit,
     onNavigateToCalendar: () -> Unit,
-    onNavigateToTasks: () -> Unit
+    onNavigateToTasks: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val taskyColors = LocalTaskyColors.current
     val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(thickness = 1.dp, color = taskyColors.hairlineSoft)
-        NavigationBar(
-            containerColor = taskyColors.navBar,
-            tonalElevation = 0.dp,
-            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+    Surface(
+        shape = CircleShape,
+        color = taskyColors.navBar,
+        shadowElevation = 10.dp,
+        modifier = modifier.height(64.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val items = listOf(
-                Triple(TaskyTab.HOME, "Home", Pair(Icons.Filled.Dashboard, Icons.Outlined.Dashboard)),
-                Triple(TaskyTab.CALENDAR, "Calendar", Pair(Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth)),
-                Triple(TaskyTab.TASKS, "Tasks", Pair(Icons.Filled.ListAlt, Icons.Outlined.ListAlt))
+                Triple(TaskyTab.HOME, "Home", Icons.Rounded.Home),
+                Triple(TaskyTab.CALENDAR, "Calendar", Icons.Rounded.CalendarMonth),
+                Triple(TaskyTab.TASKS, "Tasks", Icons.Rounded.Checklist),
+                Triple(TaskyTab.SETTINGS, "Settings", Icons.Rounded.Tune)
             )
 
-            items.forEach { (tab, label, icons) ->
+            items.forEach { (tab, label, icon) ->
                 val isSelected = currentTab == tab
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) accent else taskyColors.navInactiveFill,
+                    animationSpec = tween(180),
+                    label = "nav_pill_bg"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (isSelected) onAccent else taskyColors.navInactiveIcon,
+                    animationSpec = tween(180),
+                    label = "nav_pill_icon"
+                )
                 val onClick = when (tab) {
                     TaskyTab.HOME -> onNavigateToHome
                     TaskyTab.CALENDAR -> onNavigateToCalendar
                     TaskyTab.TASKS -> onNavigateToTasks
+                    TaskyTab.SETTINGS -> onNavigateToSettings
                 }
-                NavigationBarItem(
-                    selected = isSelected,
-                    onClick = { if (!isSelected) onClick() },
-                    icon = {
-                        Icon(
-                            imageVector = if (isSelected) icons.first else icons.second,
-                            contentDescription = label
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                letterSpacing = 0.sp
-                            )
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = accent,
-                        selectedTextColor = accent,
-                        indicatorColor = accent.copy(alpha = 0.16f),
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(bg, CircleShape)
+                        .clickable { if (!isSelected) onClick() }
+                        .testTag("nav_${tab.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = iconTint,
+                        modifier = Modifier.size(22.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TaskyAddFab(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = modifier
+            .size(64.dp)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.36f), Color.Transparent),
+                        center = Offset(size.width / 2f, size.height / 2f + 4.dp.toPx()),
+                        radius = size.maxDimension * 0.72f
+                    ),
+                    radius = size.maxDimension * 0.72f,
+                    center = Offset(size.width / 2f, size.height / 2f + 4.dp.toPx())
                 )
             }
+            .shadow(elevation = 10.dp, shape = CircleShape, spotColor = accent, ambientColor = accent)
+            .taskyPressScale(interactionSource)
+            .clip(CircleShape)
+            .background(accent, CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = onAccent.copy(alpha = 0.2f)),
+                onClick = onClick
+            )
+            .testTag("add_task_fab"),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = "Add task",
+            tint = onAccent,
+            modifier = Modifier.size(28.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskyUpdateFabButton(
+    versionName: String,
+    isBeta: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val taskyColors = LocalTaskyColors.current
+    val animationsEnabled = rememberAnimationsEnabled()
+    val accent = if (isBeta) InfoBlue else MaterialTheme.colorScheme.primary
+    val bg = taskyColors.card
+    val tooltipText = "Update available v$versionName"
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val pulseScale = if (animationsEnabled) {
+        val transition = rememberInfiniteTransition(label = "update_btn_pulse")
+        val scale by transition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "update_btn_scale"
+        )
+        scale
+    } else {
+        1.0f
+    }
+
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tooltipText) } },
+        state = rememberTooltipState()
+    ) {
+        Box(
+            modifier = modifier
+                .size(48.dp)
+                .graphicsLayer {
+                    scaleX = pulseScale
+                    scaleY = pulseScale
+                }
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.34f), Color.Transparent),
+                            center = Offset(size.width / 2f, size.height / 2f),
+                            radius = size.maxDimension * 0.78f
+                        ),
+                        radius = size.maxDimension * 0.78f,
+                        center = Offset(size.width / 2f, size.height / 2f)
+                    )
+                }
+                .taskyPressScale(interactionSource)
+                .clip(CircleShape)
+                .background(bg, CircleShape)
+                .border(1.8.dp, accent, CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(),
+                    onClick = onClick
+                )
+                .testTag("update_available_fab_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = tooltipText,
+                tint = accent,
+                modifier = Modifier.size(22.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 8.dp, end = 8.dp)
+                    .size(9.dp)
+                    .background(TaskyDanger, CircleShape)
+                    .border(1.5.dp, bg, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun TaskyFloatingBottomDock(
+    currentTab: TaskyTab,
+    onNavigateToHome: () -> Unit,
+    onNavigateToCalendar: () -> Unit,
+    onNavigateToTasks: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onAddClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    updateButton: (@Composable () -> Unit)? = null
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.End
+    ) {
+        if (updateButton != null) {
+            Box(
+                modifier = Modifier
+                    .padding(end = 8.dp, bottom = 12.dp)
+            ) {
+                updateButton()
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TaskyPillNavBar(
+                currentTab = currentTab,
+                onNavigateToHome = onNavigateToHome,
+                onNavigateToCalendar = onNavigateToCalendar,
+                onNavigateToTasks = onNavigateToTasks,
+                onNavigateToSettings = onNavigateToSettings
+            )
+            TaskyAddFab(onClick = onAddClick)
         }
     }
 }
@@ -682,16 +784,16 @@ fun taskyTextFieldColors(
 ): TextFieldColors {
     val taskyColors = LocalTaskyColors.current
     return OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = taskyColors.cardSubtle,
-        unfocusedContainerColor = taskyColors.cardSubtle,
+        focusedContainerColor = taskyColors.card,
+        unfocusedContainerColor = taskyColors.card,
         focusedBorderColor = accentColor,
-        unfocusedBorderColor = taskyColors.hairlineSoft,
+        unfocusedBorderColor = taskyColors.outline,
         cursorColor = accentColor,
         focusedLabelColor = accentColor,
-        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+        unfocusedLabelColor = taskyColors.muted,
+        focusedTextColor = taskyColors.ink,
+        unfocusedTextColor = taskyColors.ink,
+        focusedPlaceholderColor = taskyColors.muted,
+        unfocusedPlaceholderColor = taskyColors.muted
     )
 }

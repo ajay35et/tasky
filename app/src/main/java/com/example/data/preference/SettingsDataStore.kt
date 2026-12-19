@@ -28,14 +28,15 @@ class SettingsDataStore(private val context: Context) {
         val AUTO_UPDATE_NOTIFICATIONS_KEY = booleanPreferencesKey("auto_update_notifications_enabled")
         val LAST_NOTIFIED_VERSION_CODE_KEY = intPreferencesKey("last_notified_version_code")
         val LAST_UPDATE_CHECK_TIME_KEY = longPreferencesKey("last_update_check_time")
+        val NOTIFICATIONS_MUTED_KEY = booleanPreferencesKey("notifications_muted")
     }
 
     val themeFlow: Flow<String> = context.dataStore.data.map { preferences ->
-        preferences[THEME_KEY] ?: "DARK" // Default is DARK for premium feel
+        preferences[THEME_KEY] ?: "LIGHT"
     }
 
     val accentColorFlow: Flow<String> = context.dataStore.data.map { preferences ->
-        preferences[ACCENT_COLOR_KEY] ?: "#FFD700" // Premium Gold Accent
+        preferences[ACCENT_COLOR_KEY] ?: "#7462DB"
     }
 
     val vibrationFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
@@ -92,6 +93,10 @@ class SettingsDataStore(private val context: Context) {
 
     val lastUpdateCheckTimeFlow: Flow<Long> = context.dataStore.data.map { preferences ->
         preferences[LAST_UPDATE_CHECK_TIME_KEY] ?: 0L
+    }
+
+    val notificationsMutedFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[NOTIFICATIONS_MUTED_KEY] ?: false
     }
 
     suspend fun setTheme(theme: String) {
@@ -187,6 +192,12 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setLastUpdateCheckTime(timestampMillis: Long) {
         context.dataStore.edit { preferences ->
             preferences[LAST_UPDATE_CHECK_TIME_KEY] = timestampMillis
+        }
+    }
+
+    suspend fun setNotificationsMuted(muted: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[NOTIFICATIONS_MUTED_KEY] = muted
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,10 +16,12 @@ import com.example.data.model.Category
 import com.example.data.model.DefaultCategories
 import com.example.data.model.ReminderHistory
 import com.example.data.model.Task
+import com.example.data.preference.MuteStorage
 import com.example.data.preference.SettingsDataStore
 import com.example.data.preference.SnoozeStorage
 import com.example.data.repository.TaskRepository
 import com.example.data.update.AppUpdateChecker
+import com.example.data.update.AppUpdateNotificationHelper
 import com.example.data.update.AppUpdateScheduler
 import com.example.data.update.GitHubReleaseVersion
 import com.example.data.update.UpdateCheckResult
@@ -110,6 +113,12 @@ class TaskViewModel(
 
     private val alarmScheduler = TaskAlarmScheduler(context)
 
+    private val _hasLoadedInitialData = MutableStateFlow(false)
+    val hasLoadedInitialData: StateFlow<Boolean> = _hasLoadedInitialData.asStateFlow()
+
+    private val _notificationsMuted = MutableStateFlow(MuteStorage.isMuted(context))
+    val notificationsMuted: StateFlow<Boolean> = _notificationsMuted.asStateFlow()
+
     init {
         viewModelScope.launch {
             try {
@@ -122,10 +131,26 @@ class TaskViewModel(
                 Log.e(TAG, "Category v2 sync failed", e)
             }
         }
+        viewModelScope.launch {
+            try {
+                if (MuteStorage.hasKey(context)) {
+                    val prefMuted = MuteStorage.isMuted(context)
+                    _notificationsMuted.value = prefMuted
+                    settingsDataStore.setNotificationsMuted(prefMuted)
+                } else {
+                    val dsMuted = settingsDataStore.notificationsMutedFlow.first()
+                    MuteStorage.setMuted(context, dsMuted)
+                    _notificationsMuted.value = dsMuted
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to sync notificationsMuted", e)
+            }
+        }
     }
 
     // Data Flows
     val tasks: StateFlow<List<Task>> = repository.allTasks
+        .onEach { _hasLoadedInitialData.value = true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val nextReminderInfo: StateFlow<NextReminderInfo?> = combine(
@@ -171,8 +196,8 @@ class TaskViewModel(
     val selectedCalendarDate = MutableStateFlow(System.currentTimeMillis())
 
     // Settings flows
-    val theme = settingsDataStore.themeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "DARK")
-    val accentColor = settingsDataStore.accentColorFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "#FFD700")
+    val theme = settingsDataStore.themeFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "LIGHT")
+    val accentColor = settingsDataStore.accentColorFlow.stateIn(viewModelScope, SharingStarted.Eagerly, "#7462DB")
     val vibrationEnabled = settingsDataStore.vibrationFlow.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     val defaultReminderOffset = settingsDataStore.defaultReminderOffsetFlow.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     val biometricLock = settingsDataStore.biometricLockFlow.stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -592,6 +617,52 @@ class TaskViewModel(
         viewModelScope.launch {
             settingsDataStore.setReminderSetupPromptShown(true)
             settingsDataStore.setOverlayPromptShown(true)
+        }
+    }
+
+    fun toggleMute(): Boolean {
+        val nextMuted = !_notificationsMuted.value
+        _notificationsMuted.value = nextMuted
+        MuteStorage.setMuted(context, nextMuted)
+        viewModelScope.launch {
+            try {
+                settingsDataStore.setNotificationsMuted(nextMuted)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to save notificationsMuted to DataStore", e)
+            }
+        }
+        if (nextMuted) {
+            dismissActiveReminderAlerts()
+        }
+        updateWidget()
+        return nextMuted
+    }
+
+    private fun dismissActiveReminderAlerts() {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val active = nm.activeNotifications
+            for (sbn in active) {
+                val channelId = sbn.notification?.channelId.orEmpty()
+                val isUpdateNotification =
+                    channelId == AppUpdateNotificationHelper.CHANNEL_ID ||
+                        sbn.id == AppUpdateNotificationHelper.NOTIFICATION_ID
+                if (!isUpdateNotification) {
+                    nm.cancel(sbn.tag, sbn.id)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to dismiss active reminder notifications on mute", e)
+        }
+
+        try {
+            val closeIntent = Intent(TaskAlarmScheduler.ACTION_CLOSE_OVERLAY).apply {
+                setPackage(context.packageName)
+                putExtra(TaskAlarmScheduler.EXTRA_CLOSE_ALL, true)
+            }
+            context.sendBroadcast(closeIntent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to broadcast close-all overlay on mute", e)
         }
     }
 

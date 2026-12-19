@@ -96,18 +96,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
 import com.example.receiver.TaskAlarmReceiver
 import com.example.receiver.TaskAlarmScheduler
 import com.example.ui.components.CategoryIcon
 import com.example.ui.components.categoryColorFor
 import com.example.ui.components.isKnownCategory
-import com.example.ui.theme.HairlineStrong
-import com.example.ui.theme.MutedGrey
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.OnGoldDark
-import com.example.ui.theme.WarmWhite
-import com.example.ui.theme.WinGreen
+import com.example.ui.theme.PastelBlue
+import com.example.ui.theme.PastelGreen
+import com.example.ui.theme.PastelInk
+import com.example.ui.theme.PastelPink
+import com.example.ui.theme.PastelYellow
+import com.example.ui.theme.TaskyCardDark
+import com.example.ui.theme.TaskyCardSubtleDark
+import com.example.ui.theme.TaskyInkDark
+import com.example.ui.theme.TaskyMutedDark
+import com.example.ui.theme.TaskyOutlineDark
+import com.example.ui.theme.TaskyPurple
+import com.example.ui.theme.TaskyPurpleLight
+import com.example.ui.theme.TaskyScreenBgDark
 import com.example.ui.theme.rememberAnimationsEnabled
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -141,6 +150,11 @@ class ReminderOverlayActivity : ComponentActivity() {
     private val closeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == TaskAlarmScheduler.ACTION_CLOSE_OVERLAY) {
+                if (intent.getBooleanExtra(TaskAlarmScheduler.EXTRA_CLOSE_ALL, false)) {
+                    reminderQueue.clear()
+                    finish()
+                    return
+                }
                 val closeTaskId = intent.getIntExtra("TASK_ID", -1)
                 if (closeTaskId != -1) {
                     reminderQueue.removeAll { it.taskId == closeTaskId }
@@ -154,6 +168,10 @@ class ReminderOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (MuteStorage.isMuted(this)) {
+            finish()
+            return
+        }
         enableEdgeToEdge()
         configureLockScreenWindow()
         window.setLayout(
@@ -235,6 +253,11 @@ class ReminderOverlayActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (MuteStorage.isMuted(this)) {
+            reminderQueue.clear()
+            finish()
+            return
+        }
         setIntent(intent)
         configureLockScreenWindow()
         extractPayload(intent)?.let { payload ->
@@ -564,7 +587,7 @@ private fun ReminderOverlayScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = scrimAlpha.value }
-                .background(Color(0x990A0907))
+                .background(Color(0x99100F1A))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -575,8 +598,8 @@ private fun ReminderOverlayScreen(
         ) {
             Surface(
                 shape = RoundedCornerShape(32.dp),
-                color = Color(0xFF292720),
-                border = BorderStroke(1.dp, categoryColor.copy(alpha = 0.34f)),
+                color = TaskyCardDark,
+                border = BorderStroke(1.dp, categoryColor.copy(alpha = 0.36f)),
                 tonalElevation = 8.dp,
                 shadowElevation = 24.dp,
                 modifier = Modifier
@@ -649,9 +672,9 @@ private fun ReminderOverlayScreen(
                             Text(
                                 text = reminder.title,
                                 style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = WarmWhite,
+                                color = TaskyInkDark,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
@@ -702,7 +725,7 @@ private fun ReminderOverlayScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = scrimAlpha.value }
-                .background(Color(0xFF0A0907))
+                .background(TaskyScreenBgDark)
                 .testTag("overlay_fullscreen_root"),
             contentAlignment = Alignment.Center
         ) {
@@ -744,14 +767,14 @@ private fun ReminderOverlayScreen(
                 if (queuedExtraCount > 0) {
                     Box(
                         modifier = Modifier
-                            .background(Color(0x26FFD642), CircleShape)
-                            .border(1.dp, Color(0x66FFD642), CircleShape)
+                            .background(TaskyPurple.copy(alpha = 0.24f), CircleShape)
+                            .border(1.dp, TaskyPurpleLight.copy(alpha = 0.55f), CircleShape)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
                             text = if (queuedExtraCount == 1) "+1 more reminder" else "+$queuedExtraCount more reminders",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = WarmWhite,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = TaskyInkDark,
                             maxLines = 1
                         )
                     }
@@ -800,8 +823,8 @@ private fun ReminderOverlayScreen(
                 OverlayStaggerItem(index = 1, resetKey = stateKey) {
                     Text(
                         text = reminder.title,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = WarmWhite,
+                        style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = TaskyInkDark,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
@@ -824,10 +847,10 @@ private fun ReminderOverlayScreen(
                             enabled = actionState == OverlayActionState.IDLE,
                             interactionSource = ignoreInteraction,
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, HairlineStrong),
+                            border = BorderStroke(1.dp, TaskyOutlineDark),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color(0x14FFFFFF),
-                                contentColor = WarmWhite
+                                containerColor = TaskyCardSubtleDark,
+                                contentColor = TaskyInkDark
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier
@@ -890,13 +913,13 @@ private fun SnoozePillButton(
         shape = CircleShape,
         border = BorderStroke(
             1.dp,
-            if (snoozeAllowed) HairlineStrong else HairlineStrong.copy(alpha = 0.35f)
+            if (snoozeAllowed) TaskyOutlineDark else TaskyOutlineDark.copy(alpha = 0.4f)
         ),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color(0x14FFFFFF),
-            contentColor = WarmWhite,
-            disabledContainerColor = Color(0x0AFFFFFF),
-            disabledContentColor = MutedGrey
+            containerColor = TaskyCardSubtleDark,
+            contentColor = TaskyInkDark,
+            disabledContainerColor = TaskyCardDark,
+            disabledContentColor = TaskyMutedDark
         ),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
         modifier = modifier
@@ -911,7 +934,7 @@ private fun SnoozePillButton(
         Icon(
             imageVector = Icons.Filled.Timer,
             contentDescription = null,
-            tint = if (snoozeAllowed) WarmWhite else MutedGrey,
+            tint = if (snoozeAllowed) TaskyInkDark else TaskyMutedDark,
             modifier = Modifier
                 .size(18.dp)
                 .graphicsLayer { rotationZ = snoozeTimerRotation }
@@ -923,8 +946,9 @@ private fun SnoozePillButton(
             label = "snooze_label"
         ) { snoozed ->
             Text(
-                text = if (snoozed) "Snoozed 10 min ⏰" else "Snooze 10 min",
+                text = if (snoozed) "Snoozed 10 min" else "Snooze 10 min",
                 style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
                     fontSize = if (snoozed) 13.sp else 14.sp
                 ),
                 textAlign = TextAlign.Center,
@@ -963,11 +987,11 @@ private fun DonePillButton(
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val confettiColors = listOf(
-                    Color(0xFFFFD642),
-                    Color(0xFF83D65C),
-                    Color(0xFF73D0FF),
-                    Color(0xFFF48FB1),
-                    Color(0xFFFFB000)
+                    TaskyPurpleLight,
+                    PastelGreen,
+                    PastelBlue,
+                    PastelPink,
+                    PastelYellow
                 )
                 val count = 14
                 for (i in 0 until count) {
@@ -992,10 +1016,10 @@ private fun DonePillButton(
             interactionSource = completeInteraction,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = WinGreen,
-                contentColor = OnGoldDark,
-                disabledContainerColor = WinGreen,
-                disabledContentColor = OnGoldDark
+                containerColor = PastelGreen,
+                contentColor = PastelInk,
+                disabledContainerColor = PastelGreen,
+                disabledContentColor = PastelInk
             ),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
             modifier = Modifier
@@ -1009,7 +1033,7 @@ private fun DonePillButton(
                     val glow = if (animationsEnabled) greenGlowAlpha else 0.3f
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(WinGreen.copy(alpha = glow), Color.Transparent),
+                            colors = listOf(PastelGreen.copy(alpha = glow), Color.Transparent),
                             center = Offset(size.width / 2f, size.height / 2f),
                             radius = size.maxDimension * 0.6f
                         ),
@@ -1032,7 +1056,7 @@ private fun DonePillButton(
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        Color.White.copy(alpha = 0.25f),
+                                        Color.White.copy(alpha = 0.32f),
                                         Color.Transparent
                                     ),
                                     startX = sweepX - 120f,
@@ -1059,7 +1083,7 @@ private fun DonePillButton(
                         pm.getSegment(0f, pm.length * checkDrawProgress, partialPath, true)
                         drawPath(
                             path = partialPath,
-                            color = OnGoldDark,
+                            color = PastelInk,
                             style = Stroke(
                                 width = 2.8.dp.toPx(),
                                 cap = StrokeCap.Round,
@@ -1074,11 +1098,11 @@ private fun DonePillButton(
                         label = "complete_label"
                     ) { done ->
                         Text(
-                            text = if (done) "Nice work! Done ✅" else "Done",
+                            text = if (done) "Nice work! Done" else "Done",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.ExtraBold
                             ),
-                            color = OnGoldDark,
+                            color = PastelInk,
                             maxLines = 1
                         )
                     }

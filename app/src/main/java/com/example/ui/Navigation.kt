@@ -45,9 +45,9 @@ fun TaskFlowNavHost(
         composable("dashboard") {
             DashboardScreen(
                 viewModel = viewModel,
-                onNavigateToTasks = { navController.navigate("tasks") },
-                onNavigateToCalendar = { navController.navigate("calendar") },
-                onNavigateToSettings = { navController.navigate("settings") },
+                onNavigateToTasks = { navController.navigate("tasks") { launchSingleTop = true } },
+                onNavigateToCalendar = { navController.navigate("calendar") { launchSingleTop = true } },
+                onNavigateToSettings = { navController.navigate("settings") { launchSingleTop = true } },
                 onNavigateToCreateTask = { navController.navigate("add_edit_task") },
                 onNavigateToTaskDetails = { id -> navController.navigate("task_details/$id") },
                 onNavigateToEditTask = { id -> navController.navigate("add_edit_task?taskId=$id") }
@@ -57,9 +57,10 @@ fun TaskFlowNavHost(
         composable("calendar") {
             CalendarScreen(
                 viewModel = viewModel,
-                onNavigateToHome = { navController.navigate("dashboard") { popUpTo("dashboard") { inclusive = false } } },
-                onNavigateToTasks = { navController.navigate("tasks") },
-                onNavigateToSettings = { navController.navigate("settings") },
+                onNavigateToHome = { navController.navigate("dashboard") { popUpTo("dashboard") { inclusive = false }; launchSingleTop = true } },
+                onNavigateToTasks = { navController.navigate("tasks") { launchSingleTop = true } },
+                onNavigateToSettings = { navController.navigate("settings") { launchSingleTop = true } },
+                onNavigateToCreateTask = { navController.navigate("add_edit_task") },
                 onNavigateToTaskDetails = { id -> navController.navigate("task_details/$id") }
             )
         }
@@ -67,9 +68,10 @@ fun TaskFlowNavHost(
         composable("tasks") {
             TasksScreen(
                 viewModel = viewModel,
-                onNavigateToHome = { navController.navigate("dashboard") { popUpTo("dashboard") { inclusive = false } } },
-                onNavigateToCalendar = { navController.navigate("calendar") },
-                onNavigateToSettings = { navController.navigate("settings") },
+                onNavigateToHome = { navController.navigate("dashboard") { popUpTo("dashboard") { inclusive = false }; launchSingleTop = true } },
+                onNavigateToCalendar = { navController.navigate("calendar") { launchSingleTop = true } },
+                onNavigateToSettings = { navController.navigate("settings") { launchSingleTop = true } },
+                onNavigateToCreateTask = { navController.navigate("add_edit_task") },
                 onNavigateToTaskDetails = { id -> navController.navigate("task_details/$id") },
                 onNavigateToEditTask = { id -> navController.navigate("add_edit_task?taskId=$id") }
             )

@@ -19,6 +19,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.TaskDao
 import com.example.data.model.ReminderHistory
 import com.example.data.model.Task
+import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
 import com.example.ui.components.renderCategoryIconBitmap
 import com.example.ui.overlay.ReminderOverlayActivity
@@ -68,6 +69,16 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                 // A snooze that just fired is no longer pending
                 SnoozeStorage.clearSnooze(context, taskId)
 
+                // Check global mute flag FIRST before posting notification, sound, vibration, or overlay
+                if (MuteStorage.isMuted(context)) {
+                    Log.d(
+                        TAG,
+                        "Reminders are MUTED; suppressing alert for taskId=$taskId title='$title' (isSnooze=$isSnooze)"
+                    )
+                    handleMutedAlarm(context, taskId, title)
+                    return
+                }
+
                 val now = System.currentTimeMillis()
                 if (endTime > 0L && now > endTime) {
                     Log.d(
@@ -116,6 +127,33 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to log EXPIRED history for taskId=$taskId", e)
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    private fun handleMutedAlarm(context: Context, taskId: Int, title: String) {
+        notifyWidgetUpdate(context)
+
+        val pendingResult = goAsync()
+        receiverScope.launch {
+            try {
+                val db = AppDatabase.getDatabase(context, this)
+                val taskDao = db.taskDao()
+                val task = taskDao.getTaskById(taskId)
+                if (task != null) {
+                    taskDao.updateTask(task.copy(lastReminderTime = System.currentTimeMillis()))
+                }
+                db.reminderHistoryDao().insertHistory(
+                    ReminderHistory(
+                        taskId = taskId,
+                        taskTitle = title,
+                        actionTaken = "MISSED_MUTED"
+                    )
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to log MISSED_MUTED history for taskId=$taskId", e)
             } finally {
                 pendingResult.finish()
             }

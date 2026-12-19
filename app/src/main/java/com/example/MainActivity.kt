@@ -9,7 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -59,11 +61,12 @@ import com.example.ui.components.openBatteryOptimizationSettings
 import com.example.ui.components.openExactAlarmSettings
 import com.example.ui.components.openNotificationSettings
 import com.example.ui.components.openOverlaySettings
-import com.example.ui.theme.BrandAmber
+import com.example.ui.legacy.LegacyTaskFlowNavHost
 import com.example.ui.theme.LocalTaskyColors
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.OnGoldDark
-import com.example.ui.theme.WinGreen
+import com.example.ui.theme.PastelYellow
+
+private const val USE_LEGACY_UI = false
 
 data class StartupPermissionState(
     val notificationsGranted: Boolean = false,
@@ -113,6 +116,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        val splashStartUptime = SystemClock.uptimeMillis()
+        var firstComposeFrameReady = false
+        splashScreen.setKeepOnScreenCondition {
+            !firstComposeFrameReady && (SystemClock.uptimeMillis() - splashStartUptime) < 300L
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
@@ -142,6 +151,7 @@ class MainActivity : ComponentActivity() {
             val updateUiState by viewModel.updateUiState.collectAsState()
 
             LaunchedEffect(Unit) {
+                firstComposeFrameReady = true
                 val notifRelease = pendingNotificationRelease
                 if (notifRelease != null) {
                     viewModel.showUpdateFromNotification(notifRelease.first, notifRelease.second)
@@ -177,16 +187,29 @@ class MainActivity : ComponentActivity() {
                 theme = appTheme,
                 customAccentColor = accentHex
             ) {
-                TaskFlowNavHost(
-                    viewModel = viewModel,
-                    onSplashFinished = {
-                        splashFinished = true
-                        refreshPermissionStates()
-                        if (!permissionState.allGranted && !permissionDialogDismissedThisSession) {
-                            showStartupPermissionDialog = true
+                if (USE_LEGACY_UI) {
+                    LegacyTaskFlowNavHost(
+                        viewModel = viewModel,
+                        onSplashFinished = {
+                            splashFinished = true
+                            refreshPermissionStates()
+                            if (!permissionState.allGranted && !permissionDialogDismissedThisSession) {
+                                showStartupPermissionDialog = true
+                            }
                         }
-                    }
-                )
+                    )
+                } else {
+                    TaskFlowNavHost(
+                        viewModel = viewModel,
+                        onSplashFinished = {
+                            splashFinished = true
+                            refreshPermissionStates()
+                            if (!permissionState.allGranted && !permissionDialogDismissedThisSession) {
+                                showStartupPermissionDialog = true
+                            }
+                        }
+                    )
+                }
 
                 if (splashFinished && showStartupPermissionDialog) {
                     StartupPermissionsDialog(
@@ -409,8 +432,8 @@ private fun StartupPermissionsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = taskyColors.cardElevated,
-        shape = RoundedCornerShape(28.dp),
+        containerColor = if (taskyColors.isDark) taskyColors.cardElevated else taskyColors.card,
+        shape = RoundedCornerShape(32.dp),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -420,21 +443,17 @@ private fun StartupPermissionsDialog(
                 ) {
                     Text(
                         text = "Required permissions",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = taskyColors.ink
                     )
                     Surface(
                         shape = CircleShape,
-                        color = if (state.allGranted) WinGreen.copy(alpha = 0.18f) else accentColor.copy(alpha = 0.18f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (state.allGranted) WinGreen.copy(alpha = 0.45f) else accentColor.copy(alpha = 0.45f)
-                        )
+                        color = if (state.allGranted) taskyColors.winChipBg else taskyColors.primaryTint
                     ) {
                         Text(
                             text = "${state.grantedCount}/4",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (state.allGranted) WinGreen else accentColor,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = if (state.allGranted) taskyColors.winGreen else accentColor,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -460,18 +479,18 @@ private fun StartupPermissionsDialog(
                 steps.forEach { step ->
                     val isNextActive = nextPendingStep?.stepNumber == step.stepNumber
                     val rowBorder = when {
-                        step.isGranted -> WinGreen.copy(alpha = 0.35f)
-                        isNextActive -> accentColor.copy(alpha = 0.75f)
-                        else -> taskyColors.hairlineSoft
+                        step.isGranted -> taskyColors.winGreen.copy(alpha = 0.35f)
+                        isNextActive -> accentColor.copy(alpha = 0.65f)
+                        else -> taskyColors.divider
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(taskyColors.cardSubtle, RoundedCornerShape(18.dp))
-                            .border(1.dp, rowBorder, RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(taskyColors.cardSubtle, RoundedCornerShape(20.dp))
+                            .border(1.dp, rowBorder, RoundedCornerShape(20.dp))
                             .clickable(enabled = !step.isGranted, onClick = step.onGrantClick)
                             .padding(horizontal = 12.dp, vertical = 12.dp)
                             .testTag("startup_permission_step_${step.stepNumber}"),
@@ -480,9 +499,9 @@ private fun StartupPermissionsDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .background(
-                                    color = if (step.isGranted) WinGreen.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.14f),
+                                    color = if (step.isGranted) taskyColors.winChipBg else taskyColors.primaryTint,
                                     shape = CircleShape
                                 ),
                             contentAlignment = Alignment.Center
@@ -490,16 +509,16 @@ private fun StartupPermissionsDialog(
                             Icon(
                                 imageVector = step.icon,
                                 contentDescription = step.title,
-                                tint = if (step.isGranted) WinGreen else accentColor,
-                                modifier = Modifier.size(18.dp)
+                                tint = if (step.isGranted) taskyColors.winGreen else accentColor,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "${step.stepNumber}. ${step.title}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = taskyColors.ink
                             )
                             Text(
                                 text = step.subtitle,
@@ -524,10 +543,13 @@ private fun StartupPermissionsDialog(
                 },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.allGranted) WinGreen else accentColor,
-                    contentColor = OnGoldDark
+                    containerColor = if (state.allGranted) taskyColors.winGreen else accentColor,
+                    contentColor = if (state.allGranted) Color.White else MaterialTheme.colorScheme.onPrimary
                 ),
-                modifier = Modifier.testTag("startup_permission_primary_button")
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("startup_permission_primary_button")
             ) {
                 Text(
                     text = if (nextPendingStep != null) {
@@ -543,9 +565,15 @@ private fun StartupPermissionsDialog(
             if (!state.allGranted) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.testTag("startup_permission_later_button")
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("startup_permission_later_button")
                 ) {
-                    Text("Later", color = taskyColors.textSecondary)
+                    Text(
+                        "Later",
+                        color = taskyColors.textSecondary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -554,14 +582,23 @@ private fun StartupPermissionsDialog(
 
 @Composable
 private fun PermissionStatusChip(isGranted: Boolean) {
-    val bgColor = if (isGranted) Color(0xFF113601) else BrandAmber.copy(alpha = 0.16f)
-    val textColor = if (isGranted) WinGreen else BrandAmber
-    val borderColor = if (isGranted) WinGreen.copy(alpha = 0.45f) else BrandAmber.copy(alpha = 0.45f)
+    val taskyColors = LocalTaskyColors.current
+    val bgColor = if (isGranted) {
+        taskyColors.winChipBg
+    } else {
+        PastelYellow.copy(alpha = if (taskyColors.isDark) 0.22f else 0.6f)
+    }
+    val textColor = if (isGranted) {
+        taskyColors.winGreen
+    } else if (taskyColors.isDark) {
+        PastelYellow
+    } else {
+        Color(0xFF14131F)
+    }
 
     Row(
         modifier = Modifier
             .background(bgColor, CircleShape)
-            .border(1.dp, borderColor, CircleShape)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -574,7 +611,7 @@ private fun PermissionStatusChip(isGranted: Boolean) {
         )
         Text(
             text = if (isGranted) "Granted" else "Pending",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = textColor,
             maxLines = 1
         )

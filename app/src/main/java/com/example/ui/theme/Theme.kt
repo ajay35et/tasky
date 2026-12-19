@@ -10,162 +10,211 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 data class TaskyExtendedColors(
-    val isDark: Boolean = true,
-    val cardElevated: Color = CardElevated,
-    val cardSubtle: Color = CardSubtle,
-    val navBar: Color = NavBarObsidian,
-    val hairlineSoft: Color = HairlineSoft,
-    val hairlineMedium: Color = HairlineMedium,
-    val hairlineStrong: Color = HairlineStrong,
-    val glassFill: Color = GlassFill,
-    val textSecondary: Color = WarmWhiteSecondary,
-    val disabledText: Color = DisabledBrown,
-    val amber: Color = BrandAmber,
-    val cream: Color = BrandCream,
-    val winGreen: Color = WinGreen,
-    val winChipBg: Color = WinChipBg,
-    val dangerCrimson: Color = DangerCrimson,
-    val maroonFill: Color = MaroonFill,
-    val infoBlue: Color = InfoBlue,
-    val infoCyan: Color = InfoCyan
+    val isDark: Boolean = false,
+    val screenBg: Color = TaskyScreenBgLight,
+    val card: Color = TaskyCardLight,
+    val cardElevated: Color = TaskyCardLight,
+    val cardSubtle: Color = TaskyCardSubtleLight,
+    val divider: Color = TaskyDividerLight,
+    val outline: Color = TaskyOutlineLight,
+    val ink: Color = TaskyInkLight,
+    val inkSecondary: Color = TaskyInkSecondaryLight,
+    val textSecondary: Color = TaskyMutedLight,
+    val muted: Color = TaskyMutedLight,
+    val disabledText: Color = TaskyOutlineLight,
+    val primaryDark: Color = TaskyPurpleDark,
+    val primaryTint: Color = TaskyPurpleTintLight,
+    val navBar: Color = NavPillLight,
+    val navInactiveFill: Color = NavInactiveFillLight,
+    val navInactiveIcon: Color = NavInactiveIconLight,
+    val hairlineSoft: Color = TaskyDividerLight,
+    val hairlineMedium: Color = TaskyOutlineLight,
+    val hairlineStrong: Color = TaskyOutlineLight,
+    val glassFill: Color = TaskyCardSubtleLight,
+    val amber: Color = AccentGold,
+    val cream: Color = PastelYellow,
+    val winGreen: Color = TaskySuccessTextLight,
+    val winChipBg: Color = TaskySuccessBgLight,
+    val danger: Color = TaskyDanger,
+    val dangerText: Color = TaskyDangerText,
+    val dangerBg: Color = TaskyDangerBgLight,
+    val dangerCrimson: Color = TaskyDanger,
+    val maroonFill: Color = TaskyDangerText,
+    val infoBlue: Color = AccentBlue,
+    val infoCyan: Color = PastelBlue,
+    val pastelPink: Color = PastelPink,
+    val pastelBlue: Color = PastelBlue,
+    val pastelYellow: Color = PastelYellow,
+    val pastelGreen: Color = PastelGreen,
+    val pastelRosePink: Color = PastelRosePink,
+    val pastelInk: Color = PastelInk
 )
 
 val LocalTaskyColors = staticCompositionLocalOf { TaskyExtendedColors() }
 
-private val DarkColorScheme = darkColorScheme(
-    primary = BrandGold,
-    onPrimary = OnGoldDark,
-    secondary = BrandAmber,
-    onSecondary = OnGoldDark,
-    tertiary = BrandCream,
-    onTertiary = OnGoldDark,
-    primaryContainer = CardElevated,
-    onPrimaryContainer = WarmWhite,
-    background = WarmObsidian,
-    onBackground = WarmWhite,
-    surface = CardSurface,
-    onSurface = WarmWhite,
-    surfaceVariant = CardElevated,
-    onSurfaceVariant = MutedGrey,
-    outline = HairlineStrong,
-    outlineVariant = HairlineSoft,
-    error = DangerRed,
-    onError = WarmWhite,
-    errorContainer = PosterBottom,
-    onErrorContainer = WarmWhite
-)
-
-private val AmoledColorScheme = DarkColorScheme.copy(
-    background = AmoledBackground
-)
-
 private val LightColorScheme = lightColorScheme(
-    primary = BrandGold,
-    onPrimary = OnGoldDark,
-    secondary = BrandAmber,
-    onSecondary = OnGoldDark,
-    tertiary = DeepAmberBrown,
-    onTertiary = WarmWhite,
-    primaryContainer = LightCardElevated,
-    onPrimaryContainer = OnGoldDark,
-    background = WarmCreamBg,
-    onBackground = OnGoldDark,
-    surface = LightCardSurface,
-    onSurface = OnGoldDark,
-    surfaceVariant = LightCardElevated,
-    onSurfaceVariant = LightMutedBrown,
-    outline = LightHairlineStrong,
-    outlineVariant = LightHairlineSoft,
-    error = DangerRed,
-    onError = WarmWhite,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = MaroonFill
+    primary = TaskyPurple,
+    onPrimary = Color.White,
+    secondary = TaskyPurpleDark,
+    onSecondary = Color.White,
+    tertiary = PastelYellow,
+    onTertiary = PastelInk,
+    primaryContainer = TaskyPurpleTintLight,
+    onPrimaryContainer = TaskyInkLight,
+    background = TaskyScreenBgLight,
+    onBackground = TaskyInkLight,
+    surface = TaskyCardLight,
+    onSurface = TaskyInkLight,
+    surfaceVariant = TaskyCardSubtleLight,
+    onSurfaceVariant = TaskyMutedLight,
+    outline = TaskyOutlineLight,
+    outlineVariant = TaskyDividerLight,
+    error = TaskyDanger,
+    onError = Color.White,
+    errorContainer = TaskyDangerBgLight,
+    onErrorContainer = TaskyDangerText
+)
+
+private val DarkColorScheme = darkColorScheme(
+    primary = TaskyPurpleLight,
+    onPrimary = Color.White,
+    secondary = TaskyPurple,
+    onSecondary = Color.White,
+    tertiary = PastelYellow,
+    onTertiary = PastelInk,
+    primaryContainer = TaskyPurpleTintDark,
+    onPrimaryContainer = TaskyInkDark,
+    background = TaskyScreenBgDark,
+    onBackground = TaskyInkDark,
+    surface = TaskyCardDark,
+    onSurface = TaskyInkDark,
+    surfaceVariant = TaskyCardSubtleDark,
+    onSurfaceVariant = TaskyMutedDark,
+    outline = TaskyOutlineDark,
+    outlineVariant = TaskyDividerDark,
+    error = TaskyDanger,
+    onError = Color.White,
+    errorContainer = TaskyDangerBgDark,
+    onErrorContainer = TaskyDangerTextDark
 )
 
 @Composable
 fun MyApplicationTheme(
-    theme: String = "DARK", // "SYSTEM", "LIGHT", "DARK", "AMOLED"
-    customAccentColor: String = "#FFD642",
+    theme: String = "LIGHT", // "LIGHT", "DARK", "SYSTEM"
+    customAccentColor: String = "#7462DB",
     content: @Composable () -> Unit,
 ) {
-    val isDark = when (theme) {
-        "LIGHT" -> false
+    val isDark = when (theme.uppercase()) {
         "DARK", "AMOLED" -> true
+        "LIGHT" -> false
         else -> isSystemInDarkTheme()
     }
 
-    val parsedColor = if (customAccentColor.equals("#FFD700", ignoreCase = true) ||
-        customAccentColor.equals("#FFD642", ignoreCase = true)
-    ) {
-        BrandGold
+    val normalizedHex = if (customAccentColor.isBlank()) "#7462DB" else customAccentColor
+    val parsedAccent = if (normalizedHex.equals("#7462DB", ignoreCase = true)) {
+        if (isDark) TaskyPurpleLight else TaskyPurple
     } else {
         try {
-            Color(android.graphics.Color.parseColor(customAccentColor))
-        } catch (e: Exception) {
-            BrandGold
+            Color(android.graphics.Color.parseColor(normalizedHex))
+        } catch (_: Exception) {
+            if (isDark) TaskyPurpleLight else TaskyPurple
         }
     }
 
-    val baseColorScheme = when {
-        theme == "AMOLED" -> AmoledColorScheme
-        isDark -> DarkColorScheme
-        else -> LightColorScheme
+    val primaryDarkShade = lerp(parsedAccent, Color.Black, 0.18f)
+    val primaryTintShade = if (isDark) {
+        lerp(TaskyCardDark, parsedAccent, 0.20f)
+    } else {
+        lerp(Color.White, parsedAccent, 0.14f)
     }
 
-    val onPrimaryContrast = if (parsedColor.luminance() > 0.45f) OnGoldDark else WarmWhite
+    val onPrimaryContrast = if (parsedAccent.luminance() > 0.45f) TaskyInkLight else Color.White
 
-    val finalColorScheme = baseColorScheme.copy(
-        primary = parsedColor,
-        onPrimary = onPrimaryContrast
+    val baseScheme = if (isDark) DarkColorScheme else LightColorScheme
+    val finalScheme = baseScheme.copy(
+        primary = parsedAccent,
+        onPrimary = onPrimaryContrast,
+        secondary = primaryDarkShade,
+        primaryContainer = primaryTintShade,
+        onPrimaryContainer = if (isDark) TaskyInkDark else TaskyInkLight
     )
 
     val extendedColors = if (isDark) {
         TaskyExtendedColors(
             isDark = true,
-            cardElevated = CardElevated,
-            cardSubtle = CardSubtle,
-            navBar = if (theme == "AMOLED") AmoledBackground else NavBarObsidian,
-            hairlineSoft = HairlineSoft,
-            hairlineMedium = HairlineMedium,
-            hairlineStrong = HairlineStrong,
-            glassFill = GlassFill,
-            textSecondary = WarmWhiteSecondary,
-            disabledText = DisabledBrown,
-            amber = BrandAmber,
-            cream = BrandCream,
-            winGreen = WinGreen,
-            winChipBg = WinChipBg,
-            dangerCrimson = DangerCrimson,
-            maroonFill = MaroonFill,
-            infoBlue = InfoBlue,
-            infoCyan = InfoCyan
+            screenBg = if (theme.equals("AMOLED", ignoreCase = true)) Color.Black else TaskyScreenBgDark,
+            card = TaskyCardDark,
+            cardElevated = TaskyCardSubtleDark,
+            cardSubtle = TaskyCardSubtleDark,
+            divider = TaskyDividerDark,
+            outline = TaskyOutlineDark,
+            ink = TaskyInkDark,
+            inkSecondary = TaskyInkSecondaryDark,
+            textSecondary = TaskyMutedDark,
+            muted = TaskyMutedDark,
+            disabledText = TaskyOutlineDark,
+            primaryDark = primaryDarkShade,
+            primaryTint = primaryTintShade,
+            navBar = NavPillDark,
+            navInactiveFill = NavInactiveFillDark,
+            navInactiveIcon = NavInactiveIconDark,
+            hairlineSoft = TaskyDividerDark,
+            hairlineMedium = TaskyOutlineDark,
+            hairlineStrong = TaskyOutlineDark,
+            glassFill = TaskyCardSubtleDark,
+            amber = AccentGold,
+            cream = PastelYellow,
+            winGreen = TaskySuccessTextDark,
+            winChipBg = TaskySuccessBgDark,
+            danger = TaskyDanger,
+            dangerText = TaskyDangerTextDark,
+            dangerBg = TaskyDangerBgDark,
+            dangerCrimson = TaskyDanger,
+            maroonFill = TaskyDangerText,
+            infoBlue = AccentBlue,
+            infoCyan = PastelBlue
         )
     } else {
         TaskyExtendedColors(
             isDark = false,
-            cardElevated = LightCardElevated,
-            cardSubtle = LightCardSubtle,
-            navBar = LightNavBar,
-            hairlineSoft = LightHairlineSoft,
-            hairlineMedium = LightHairlineSoft,
-            hairlineStrong = LightHairlineStrong,
-            glassFill = Color(0x0D1A1200),
-            textSecondary = LightMutedBrown,
-            disabledText = Color(0xFF9C8B70),
-            amber = BrandAmber,
-            cream = BrandCream,
-            winGreen = Color(0xFF2D7A1E),
-            winChipBg = Color(0xFFE4F7DC),
-            dangerCrimson = DangerCrimson,
-            maroonFill = MaroonFill,
-            infoBlue = InfoBlue,
-            infoCyan = Color(0xFF0077B6)
+            screenBg = TaskyScreenBgLight,
+            card = TaskyCardLight,
+            cardElevated = TaskyCardLight,
+            cardSubtle = TaskyCardSubtleLight,
+            divider = TaskyDividerLight,
+            outline = TaskyOutlineLight,
+            ink = TaskyInkLight,
+            inkSecondary = TaskyInkSecondaryLight,
+            textSecondary = TaskyMutedLight,
+            muted = TaskyMutedLight,
+            disabledText = TaskyOutlineLight,
+            primaryDark = primaryDarkShade,
+            primaryTint = primaryTintShade,
+            navBar = NavPillLight,
+            navInactiveFill = NavInactiveFillLight,
+            navInactiveIcon = NavInactiveIconLight,
+            hairlineSoft = TaskyDividerLight,
+            hairlineMedium = TaskyOutlineLight,
+            hairlineStrong = TaskyOutlineLight,
+            glassFill = TaskyCardSubtleLight,
+            amber = AccentGold,
+            cream = PastelYellow,
+            winGreen = TaskySuccessTextLight,
+            winChipBg = TaskySuccessBgLight,
+            danger = TaskyDanger,
+            dangerText = TaskyDangerText,
+            dangerBg = TaskyDangerBgLight,
+            dangerCrimson = TaskyDanger,
+            maroonFill = TaskyDangerText,
+            infoBlue = AccentBlue,
+            infoCyan = PastelBlue
         )
     }
 
@@ -177,7 +226,7 @@ fun MyApplicationTheme(
                 @Suppress("DEPRECATION")
                 window.statusBarColor = Color.Transparent.toArgb()
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = extendedColors.navBar.toArgb()
+                window.navigationBarColor = Color.Transparent.toArgb()
 
                 val insetsController = WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = !isDark
@@ -188,7 +237,7 @@ fun MyApplicationTheme(
 
     CompositionLocalProvider(LocalTaskyColors provides extendedColors) {
         MaterialTheme(
-            colorScheme = finalColorScheme,
+            colorScheme = finalScheme,
             typography = Typography,
             shapes = TaskyShapes,
             content = content

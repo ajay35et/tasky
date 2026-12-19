@@ -22,6 +22,7 @@ class TaskAlarmScheduler(private val context: Context) {
         private const val TAG = "TaskAlarmScheduler"
         private const val ALARM_REQUEST_BASE = 100_000
         const val ACTION_CLOSE_OVERLAY = "com.example.action.CLOSE_OVERLAY"
+        const val EXTRA_CLOSE_ALL = "CLOSE_ALL"
     }
 
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager

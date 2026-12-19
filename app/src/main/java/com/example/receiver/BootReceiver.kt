@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import com.example.data.local.AppDatabase
 import com.example.data.model.ReminderHistory
+import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,9 @@ class BootReceiver : BroadcastReceiver() {
 
                     val scheduler = TaskAlarmScheduler(context)
                     val now = System.currentTimeMillis()
+                    val isMuted = MuteStorage.isMuted(context)
                     var scheduledCount = 0
+                    Log.d("BootReceiver", "notificationsMuted=$isMuted")
 
                     for (task in pendingTasks) {
                         val persistedSnooze = activeSnoozes[task.id] ?: 0L
@@ -61,6 +64,15 @@ class BootReceiver : BroadcastReceiver() {
                                     )
                                 )
                                 Log.d("BootReceiver", "Expired snooze cleared for task ${task.id}")
+                            } else if (isMuted && persistedSnooze <= now) {
+                                SnoozeStorage.clearSnooze(context, task.id)
+                                historyDao.insertHistory(
+                                    ReminderHistory(
+                                        taskId = task.id,
+                                        taskTitle = task.title,
+                                        actionTaken = "MISSED_MUTED"
+                                    )
+                                )
                             } else {
                                 val target = if (persistedSnooze > now) persistedSnooze else now + 1000L
                                 if (scheduler.scheduleSnoozeAlarm(task, target)) {
@@ -68,19 +80,32 @@ class BootReceiver : BroadcastReceiver() {
                                 }
                             }
                         } else {
-                            when (scheduler.scheduleAlarm(task)) {
-                                ScheduleResult.SCHEDULED -> scheduledCount++
-                                ScheduleResult.EXPIRED -> {
-                                    SnoozeStorage.clearAttemptCount(context, task.id)
-                                    historyDao.insertHistory(
-                                        ReminderHistory(
-                                            taskId = task.id,
-                                            taskTitle = task.title,
-                                            actionTaken = "EXPIRED"
-                                        )
+                            val baseTime = if (task.hasTime) task.startTime else task.dueDate
+                            val alarmTimeMillis = baseTime - (task.reminderOffsetMinutes * 60_000L)
+                            if (isMuted && task.reminderOffsetMinutes >= 0 && alarmTimeMillis <= now && task.lastReminderTime < alarmTimeMillis) {
+                                taskDao.updateTask(task.copy(lastReminderTime = now))
+                                historyDao.insertHistory(
+                                    ReminderHistory(
+                                        taskId = task.id,
+                                        taskTitle = task.title,
+                                        actionTaken = "MISSED_MUTED"
                                     )
+                                )
+                            } else {
+                                when (scheduler.scheduleAlarm(task)) {
+                                    ScheduleResult.SCHEDULED -> scheduledCount++
+                                    ScheduleResult.EXPIRED -> {
+                                        SnoozeStorage.clearAttemptCount(context, task.id)
+                                        historyDao.insertHistory(
+                                            ReminderHistory(
+                                                taskId = task.id,
+                                                taskTitle = task.title,
+                                                actionTaken = "EXPIRED"
+                                            )
+                                        )
+                                    }
+                                    ScheduleResult.SKIPPED -> Unit
                                 }
-                                ScheduleResult.SKIPPED -> Unit
                             }
                         }
                     }

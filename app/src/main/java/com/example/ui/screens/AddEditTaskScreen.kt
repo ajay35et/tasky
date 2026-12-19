@@ -29,8 +29,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,13 +45,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.ChecklistItem
 import com.example.data.model.Task
 import com.example.ui.TaskViewModel
-import com.example.ui.components.CategoryIcon
-import com.example.ui.components.categoryColorFor
 import com.example.ui.theme.*
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -52,7 +61,6 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.text.SimpleDateFormat
 import java.util.*
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEditTaskScreen(
     viewModel: TaskViewModel,
@@ -65,6 +73,7 @@ fun AddEditTaskScreen(
         rawCategories.distinctBy { it.name.trim().lowercase() }
     }
     val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
     val taskyColors = LocalTaskyColors.current
     val animationsEnabled = rememberAnimationsEnabled()
 
@@ -83,11 +92,15 @@ fun AddEditTaskScreen(
     var notes by remember { mutableStateOf("") }
     var selectedDate by remember { mutableStateOf(Calendar.getInstance()) }
     var hasTime by remember { mutableStateOf(false) }
-    var selectedStartTime by remember { mutableStateOf(Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) }) }
-    var selectedEndTime by remember { mutableStateOf(Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 2) }) }
+    var selectedStartTime by remember {
+        mutableStateOf(Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) })
+    }
+    var selectedEndTime by remember {
+        mutableStateOf(Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 2) })
+    }
     var priority by remember { mutableStateOf("MEDIUM") }
     var categoryName by remember { mutableStateOf("") }
-    var categoryColorHex by remember { mutableStateOf("#FFD642") }
+    var categoryColorHex by remember { mutableStateOf("#7462DB") }
     var repeatRule by remember { mutableStateOf("NONE") }
     var repeatInterval by remember { mutableStateOf(1) }
     var reminderOffsetMinutes by remember { mutableStateOf(0) }
@@ -110,7 +123,8 @@ fun AddEditTaskScreen(
                             if (ringtone?.isPlaying == true) {
                                 ringtone.stop()
                             }
-                        } catch (_: Exception) {}
+                        } catch (_: Exception) {
+                        }
                     }, 1500)
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -217,7 +231,7 @@ fun AddEditTaskScreen(
             endTime = endMillis,
             priority = priority,
             categoryName = trimmedCategory,
-            colorHex = if (trimmedCategory.isBlank()) "#FFD642" else categoryColorHex,
+            colorHex = if (trimmedCategory.isBlank()) "#7462DB" else categoryColorHex,
             repeatRule = repeatRule,
             repeatInterval = repeatInterval,
             reminderOffsetMinutes = reminderOffsetMinutes,
@@ -240,33 +254,40 @@ fun AddEditTaskScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = taskyColors.screenBg,
         bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(taskyColors.navBar)
+            Surface(
+                color = taskyColors.card,
+                shadowElevation = 8.dp
             ) {
-                HorizontalDivider(color = taskyColors.hairlineSoft)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TaskyOutlinedButton(
-                        text = "Cancel",
-                        onClick = onNavigateBack,
-                        modifier = Modifier.weight(0.42f)
-                    )
-                    TaskyPrimaryButton(
-                        text = "Save",
-                        onClick = { saveTaskAndExit() },
-                        enabled = title.isNotBlank(),
-                        modifier = Modifier.weight(0.58f)
-                    )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = taskyColors.divider)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 600.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TaskyOutlineButton(
+                            text = "Cancel",
+                            onClick = onNavigateBack,
+                            modifier = Modifier
+                                .weight(0.4f)
+                                .testTag("cancel_task_button")
+                        )
+                        TaskyPrimaryButton(
+                            text = if (isEditing) "Update" else "Save",
+                            onClick = { saveTaskAndExit() },
+                            enabled = title.isNotBlank(),
+                            modifier = Modifier
+                                .weight(0.6f)
+                                .testTag("save_task_button")
+                        )
+                    }
                 }
             }
         }
@@ -274,39 +295,55 @@ fun AddEditTaskScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 600.dp)
                 .padding(bottom = innerPadding.calculateBottomPadding())
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Top Bar: Circle back button + centered title
             TaskyStaggeredReveal(index = 0) {
-                TaskyScreenHeader(
-                    eyebrow = if (isEditing) "Update plan" else "New plan",
-                    title = if (isEditing) "Edit task" else "Add task",
-                    trailing = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                ) {
+                    TaskyIconCircleButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = onNavigateBack,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .testTag("add_edit_back_button")
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Text(
+                            text = if (isEditing) "Edit task" else "New task",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = taskyColors.ink,
+                            maxLines = 1
+                        )
                     }
-                )
+                }
             }
 
             // Title & Description Card
             TaskyStaggeredReveal(index = 1) {
-                TaskyCard {
+                TaskyCard(cornerRadius = 28.dp) {
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
                         label = { Text("Task title") },
                         placeholder = { Text("What do you need to do?") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("task_title_input"),
+                        shape = RoundedCornerShape(18.dp),
                         colors = taskyTextFieldColors(accentColor)
                     )
 
@@ -317,8 +354,12 @@ fun AddEditTaskScreen(
                         onValueChange = { description = it },
                         label = { Text("Description") },
                         placeholder = { Text("Short details...") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("task_description_input"),
+                        shape = RoundedCornerShape(18.dp),
                         colors = taskyTextFieldColors(accentColor)
                     )
                 }
@@ -326,34 +367,40 @@ fun AddEditTaskScreen(
 
             // Category Card
             TaskyStaggeredReveal(index = 2) {
-                TaskyCard {
-                    TaskySectionHeader(title = "Category")
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Category")
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val selectedHeroColor = categoryColorFor(
-                        categoryName.ifBlank { null },
-                        fallbackHex = categoryColorHex
-                    )
-                    // Hero preview card above chips
-                    TaskyCard(
-                        containerColor = taskyColors.cardSubtle,
-                        borderColor = selectedHeroColor.copy(alpha = 0.35f),
-                        cornerRadius = 20.dp,
-                        contentPadding = PaddingValues(vertical = 18.dp, horizontal = 16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    val selectedPastel = if (categoryName.isBlank()) {
+                        taskyColors.primaryTint
+                    } else {
+                        pastelColorForCategory(categoryName)
+                    }
+
+                    // Pastel hero preview strip
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(selectedPastel)
+                            .padding(vertical = 18.dp, horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         AnimatedContent(
                             targetState = categoryName,
                             transitionSpec = {
                                 if (animationsEnabled) {
                                     (scaleIn(
-                                        initialScale = 0.78f,
+                                        initialScale = 0.8f,
                                         animationSpec = spring(
                                             dampingRatio = 0.65f,
                                             stiffness = Spring.StiffnessMedium
                                         )
-                                    ) + fadeIn(tween(220)))
-                                        .togetherWith(scaleOut(targetScale = 0.86f, animationSpec = tween(150)) + fadeOut(tween(150)))
+                                    ) + fadeIn(tween(200)))
+                                        .togetherWith(
+                                            scaleOut(targetScale = 0.88f, animationSpec = tween(130)) +
+                                                fadeOut(tween(130))
+                                        )
                                 } else {
                                     fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
                                 }
@@ -365,22 +412,23 @@ fun AddEditTaskScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                CategoryIcon(
-                                    categoryName = currentCat.ifBlank { null },
-                                    size = 96.dp,
-                                    animated = true
+                                CategoryPastelIcon(
+                                    categoryName = currentCat.ifBlank { "General" },
+                                    size = 76.dp,
+                                    cornerRadius = 24.dp,
+                                    backgroundColor = Color.White.copy(alpha = 0.72f)
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = currentCat.ifBlank { "No category" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (currentCat.isBlank()) taskyColors.ink else PastelInk
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         modifier = Modifier
@@ -390,46 +438,49 @@ fun AddEditTaskScreen(
                     ) {
                         categories.forEach { cat ->
                             val isSelected = categoryName == cat.name
-                            val catColor = try {
-                                Color(android.graphics.Color.parseColor(cat.colorHex))
-                            } catch (_: Exception) {
-                                accentColor
-                            }
+                            val pastelBg = pastelColorForCategory(cat.name)
+
                             Row(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .heightIn(min = 42.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        color = if (isSelected) catColor.copy(alpha = 0.22f) else taskyColors.cardSubtle,
+                                        color = if (isSelected) pastelBg else taskyColors.cardSubtle,
                                         shape = CircleShape
                                     )
                                     .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) catColor else taskyColors.hairlineSoft,
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) PastelInk.copy(alpha = 0.25f) else taskyColors.divider,
                                         shape = CircleShape
                                     )
                                     .clickable {
                                         if (isSelected) {
                                             categoryName = ""
-                                            categoryColorHex = "#FFD642"
+                                            categoryColorHex = "#7462DB"
                                         } else {
                                             categoryName = cat.name
                                             categoryColorHex = cat.colorHex
                                         }
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                CategoryIcon(
+                                CategoryPastelIcon(
                                     categoryName = cat.name,
-                                    size = 20.dp,
-                                    animated = false
+                                    size = 24.dp,
+                                    cornerRadius = 8.dp,
+                                    backgroundColor = if (isSelected) Color.White.copy(alpha = 0.65f) else pastelBg
                                 )
                                 Text(
                                     text = cat.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) catColor else MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = if (isSelected) PastelInk else taskyColors.ink,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -439,40 +490,34 @@ fun AddEditTaskScreen(
 
             // Priority Card
             TaskyStaggeredReveal(index = 3) {
-                TaskyCard {
-                    TaskySectionHeader(title = "Priority")
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Priority")
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val priorities = listOf(
-                            "LOW" to "Low",
-                            "MEDIUM" to "Medium",
-                            "HIGH" to "High",
-                            "CRITICAL" to "Critical"
+                            Triple("LOW", "Low", PastelBlue),
+                            Triple("MEDIUM", "Med", PastelGreen),
+                            Triple("HIGH", "High", PastelYellow),
+                            Triple("CRITICAL", "Urgent", PastelRosePink)
                         )
-                        priorities.forEach { (key, label) ->
+                        priorities.forEach { (key, label, pColor) ->
                             val isSelected = priority == key
-                            val pColor = when (key) {
-                                "CRITICAL" -> DangerCrimson
-                                "HIGH" -> BrandAmber
-                                "MEDIUM" -> taskyColors.winGreen
-                                else -> InfoBlue
-                            }
-
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .minimumInteractiveComponentSize()
+                                    .heightIn(min = 44.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        color = if (isSelected) pColor.copy(alpha = 0.22f) else taskyColors.cardSubtle,
+                                        color = if (isSelected) pColor else taskyColors.cardSubtle,
                                         shape = CircleShape
                                     )
                                     .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) pColor else taskyColors.hairlineSoft,
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) PastelInk.copy(alpha = 0.22f) else taskyColors.divider,
                                         shape = CircleShape
                                     )
                                     .clickable { priority = key }
@@ -481,8 +526,10 @@ fun AddEditTaskScreen(
                             ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) pColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                    ),
+                                    color = if (isSelected) PastelInk else taskyColors.inkSecondary,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -494,23 +541,23 @@ fun AddEditTaskScreen(
 
             // Schedule Card
             TaskyStaggeredReveal(index = 4) {
-                TaskyCard {
-                    TaskySectionHeader(title = "Schedule")
-                    Spacer(modifier = Modifier.height(14.dp))
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Schedule")
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 DatePickerDialog(
                                     context,
                                     { _, year, month, dayOfMonth ->
-                                        selectedDate.set(Calendar.YEAR, year)
-                                        selectedDate.set(Calendar.MONTH, month)
-                                        selectedDate.set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                                        val temp = Calendar.getInstance()
-                                        temp.timeInMillis = selectedDate.timeInMillis
+                                        val temp = (selectedDate.clone() as Calendar).apply {
+                                            set(Calendar.YEAR, year)
+                                            set(Calendar.MONTH, month)
+                                            set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                                        }
                                         selectedDate = temp
                                     },
                                     selectedDate.get(Calendar.YEAR),
@@ -518,45 +565,79 @@ fun AddEditTaskScreen(
                                     selectedDate.get(Calendar.DAY_OF_MONTH)
                                 ).show()
                             }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TaskyIconBadge(
-                                icon = Icons.Filled.CalendarMonth,
-                                tint = accentColor,
-                                contentDescription = "Date"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(taskyColors.primaryTint, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CalendarMonth,
+                                    contentDescription = "Date",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                "Date",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = taskyColors.ink
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Date", style = MaterialTheme.typography.titleMedium)
                         }
-                        Text(
-                            text = dateFormat.format(selectedDate.time),
-                            style = MaterialTheme.typography.labelLarge.tnum(),
-                            color = accentColor
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = taskyColors.cardSubtle
+                        ) {
+                            Text(
+                                text = dateFormat.format(selectedDate.time),
+                                style = MaterialTheme.typography.labelLarge.tnum(FontWeight.Bold),
+                                color = accentColor,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = taskyColors.hairlineSoft)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = taskyColors.divider)
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TaskyIconBadge(
-                                icon = Icons.Filled.AccessTime,
-                                tint = accentColor,
-                                contentDescription = "Time"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(taskyColors.primaryTint, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AccessTime,
+                                    contentDescription = "Specific time",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                "Specific time",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = taskyColors.ink
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Specific time", style = MaterialTheme.typography.titleMedium)
                         }
-                        TaskySwitch(
+                        TaskyToggle(
                             checked = hasTime,
                             onCheckedChange = { hasTime = it },
                             accentColor = accentColor
@@ -570,15 +651,18 @@ fun AddEditTaskScreen(
                         exit = shrinkVertically(tween(if (animationsEnabled) 180 else 0)) +
                             fadeOut(tween(if (animationsEnabled) 140 else 0))
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            HorizontalDivider(color = taskyColors.hairlineSoft)
-                            Spacer(modifier = Modifier.height(10.dp))
-
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(taskyColors.cardSubtle)
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .minimumInteractiveComponentSize()
                                     .clickable {
                                         TimePickerDialog(
                                             context,
@@ -602,24 +686,28 @@ fun AddEditTaskScreen(
                                             false
                                         ).show()
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Start time", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Start time",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = taskyColors.ink
+                                )
                                 Text(
                                     text = timeFormat.format(selectedStartTime.time),
-                                    style = MaterialTheme.typography.labelLarge.tnum(),
+                                    style = MaterialTheme.typography.labelLarge.tnum(FontWeight.Bold),
                                     color = accentColor
                                 )
                             }
 
-                            HorizontalDivider(color = taskyColors.hairlineSoft)
+                            HorizontalDivider(color = taskyColors.divider)
 
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .minimumInteractiveComponentSize()
                                     .clickable {
                                         TimePickerDialog(
                                             context,
@@ -638,14 +726,18 @@ fun AddEditTaskScreen(
                                             false
                                         ).show()
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("End time", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "End time",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = taskyColors.ink
+                                )
                                 Text(
                                     text = timeFormat.format(selectedEndTime.time),
-                                    style = MaterialTheme.typography.labelLarge.tnum(),
+                                    style = MaterialTheme.typography.labelLarge.tnum(FontWeight.Bold),
                                     color = accentColor
                                 )
                             }
@@ -656,32 +748,71 @@ fun AddEditTaskScreen(
 
             // Repeat Card
             TaskyStaggeredReveal(index = 5) {
-                TaskyCard {
-                    TaskySectionHeader(title = "Repeat")
-                    Spacer(modifier = Modifier.height(12.dp))
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Repeat")
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Repeat interval", style = MaterialTheme.typography.bodyLarge)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { if (repeatInterval > 1) repeatInterval-- }) {
-                                Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Decrease", tint = accentColor)
+                        Text(
+                            "Repeat interval",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                            color = taskyColors.ink
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { if (repeatInterval > 1) repeatInterval-- },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .background(taskyColors.cardSubtle, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Remove,
+                                        contentDescription = "Decrease repeat interval",
+                                        tint = accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = repeatInterval.toString(),
-                                style = MaterialTheme.typography.titleMedium.tnum(FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleMedium.tnum(FontWeight.ExtraBold),
+                                color = taskyColors.ink,
+                                modifier = Modifier.widthIn(min = 24.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
-                            IconButton(onClick = { repeatInterval++ }) {
-                                Icon(Icons.Filled.AddCircleOutline, contentDescription = "Increase", tint = accentColor)
+                            IconButton(
+                                onClick = { repeatInterval++ },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .background(taskyColors.primaryTint, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = "Increase repeat interval",
+                                        tint = accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    HorizontalDivider(color = taskyColors.hairlineSoft)
+                    HorizontalDivider(color = taskyColors.divider)
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Row(
@@ -705,6 +836,7 @@ fun AddEditTaskScreen(
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .heightIn(min = 40.dp)
                                     .clip(CircleShape)
                                     .background(
                                         color = if (isSelected) accentColor else taskyColors.cardSubtle,
@@ -712,17 +844,21 @@ fun AddEditTaskScreen(
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (isSelected) accentColor else taskyColors.hairlineSoft,
+                                        color = if (isSelected) accentColor else taskyColors.divider,
                                         shape = CircleShape
                                     )
                                     .clickable { repeatRule = key }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) OnGoldDark else MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = if (isSelected) onAccentColor else taskyColors.ink,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -732,11 +868,26 @@ fun AddEditTaskScreen(
 
             // Reminder Card
             TaskyStaggeredReveal(index = 6) {
-                TaskyCard {
-                    TaskySectionHeader(title = "Reminder")
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Reminder")
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text("Alert timing", style = MaterialTheme.typography.labelMedium, color = taskyColors.textSecondary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.NotificationsNone,
+                            contentDescription = null,
+                            tint = taskyColors.muted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            "Alert timing",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = taskyColors.textSecondary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
@@ -759,6 +910,7 @@ fun AddEditTaskScreen(
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .heightIn(min = 40.dp)
                                     .clip(CircleShape)
                                     .background(
                                         color = if (isSelected) accentColor else taskyColors.cardSubtle,
@@ -766,27 +918,46 @@ fun AddEditTaskScreen(
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (isSelected) accentColor else taskyColors.hairlineSoft,
+                                        color = if (isSelected) accentColor else taskyColors.divider,
                                         shape = CircleShape
                                     )
                                     .clickable { reminderOffsetMinutes = mins }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) OnGoldDark else MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = if (isSelected) onAccentColor else taskyColors.ink,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = taskyColors.hairlineSoft)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = taskyColors.divider)
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text("Alert sound", style = MaterialTheme.typography.labelMedium, color = taskyColors.textSecondary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = taskyColors.muted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            "Alert sound",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = taskyColors.textSecondary
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
@@ -823,6 +994,7 @@ fun AddEditTaskScreen(
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .heightIn(min = 40.dp)
                                     .clip(CircleShape)
                                     .background(
                                         color = if (isSelected) accentColor else taskyColors.cardSubtle,
@@ -830,7 +1002,7 @@ fun AddEditTaskScreen(
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = if (isSelected) accentColor else taskyColors.hairlineSoft,
+                                        color = if (isSelected) accentColor else taskyColors.divider,
                                         shape = CircleShape
                                     )
                                     .clickable {
@@ -854,20 +1026,25 @@ fun AddEditTaskScreen(
                                                         if (ringtone?.isPlaying == true) {
                                                             ringtone.stop()
                                                         }
-                                                    } catch (_: Exception) {}
+                                                    } catch (_: Exception) {
+                                                    }
                                                 }, 1500)
                                             }
                                         } catch (e: Exception) {
                                             e.printStackTrace()
                                         }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) OnGoldDark else MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                    ),
+                                    color = if (isSelected) onAccentColor else taskyColors.ink,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -875,42 +1052,64 @@ fun AddEditTaskScreen(
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .heightIn(min = 40.dp)
                                 .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.16f), shape = CircleShape)
-                                .border(1.dp, accentColor.copy(alpha = 0.45f), shape = CircleShape)
+                                .background(taskyColors.primaryTint, shape = CircleShape)
+                                .border(1.dp, accentColor.copy(alpha = 0.4f), shape = CircleShape)
                                 .clickable {
                                     val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Select Alert Sound")
-                                        val currentUri = try { Uri.parse(currentSoundVal) } catch (_: Exception) { null }
+                                        val currentUri = try {
+                                            Uri.parse(currentSoundVal)
+                                        } catch (_: Exception) {
+                                            null
+                                        }
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, currentUri)
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
                                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
                                     }
                                     ringtonePickerLauncher.launch(intent)
                                 }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "Choose custom",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = accentColor
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accentColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = taskyColors.hairlineSoft)
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = taskyColors.divider)
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Vibration alert", style = MaterialTheme.typography.bodyLarge)
-                        TaskySwitch(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Vibration,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                "Vibration alert",
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                color = taskyColors.ink
+                            )
+                        }
+                        TaskyToggle(
                             checked = vibrationEnabled,
                             onCheckedChange = { vibrationEnabled = it },
                             accentColor = accentColor
@@ -921,40 +1120,65 @@ fun AddEditTaskScreen(
 
             // Subtasks Card
             TaskyStaggeredReveal(index = 7) {
-                TaskyCard {
-                    TaskySectionHeader(title = "Subtasks")
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Subtasks")
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    checklistItems.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Checkbox(
-                                    checked = item.isChecked,
-                                    onCheckedChange = { checked ->
-                                        checklistItems = checklistItems.mapIndexed { i, old ->
-                                            if (i == index) old.copy(isChecked = checked) else old
-                                        }
-                                    },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = accentColor,
-                                        checkmarkColor = OnGoldDark
-                                    )
-                                )
-                                Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        checklistItems.forEachIndexed { index, item ->
+                            val rowBg = when (index % 3) {
+                                0 -> taskyColors.primaryTint
+                                1 -> PastelYellow.copy(alpha = if (taskyColors.isDark) 0.2f else 0.45f)
+                                else -> PastelRosePink.copy(alpha = if (taskyColors.isDark) 0.2f else 0.45f)
                             }
-                            IconButton(onClick = {
-                                checklistItems = checklistItems.filterIndexed { i, _ -> i != index }
-                            }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete item", tint = MaterialTheme.colorScheme.error)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(rowBg)
+                                    .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    TaskyCircularCheckbox(
+                                        checked = item.isChecked,
+                                        onToggle = {
+                                            checklistItems = checklistItems.mapIndexed { i, old ->
+                                                if (i == index) old.copy(isChecked = !old.isChecked) else old
+                                            }
+                                        },
+                                        accentColor = accentColor,
+                                        uncheckedBorder = taskyColors.ink.copy(alpha = 0.4f),
+                                        checkmarkColor = onAccentColor
+                                    )
+                                    Text(
+                                        text = item.text,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None
+                                        ),
+                                        color = if (item.isChecked) taskyColors.muted else taskyColors.ink,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        checklistItems = checklistItems.filterIndexed { i, _ -> i != index }
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete subtask",
+                                        tint = TaskyDanger,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -962,8 +1186,9 @@ fun AddEditTaskScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(top = if (checklistItems.isEmpty()) 2.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
                             value = newChecklistItemText,
@@ -971,11 +1196,11 @@ fun AddEditTaskScreen(
                             placeholder = { Text("Add subtask...") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = taskyTextFieldColors(accentColor)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
+                        TaskyPrimaryButton(
+                            text = "Add",
                             onClick = {
                                 if (newChecklistItemText.isNotBlank()) {
                                     checklistItems = checklistItems + ChecklistItem(
@@ -986,31 +1211,25 @@ fun AddEditTaskScreen(
                                     newChecklistItemText = ""
                                 }
                             },
-                            shape = CircleShape,
-                            modifier = Modifier.height(50.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = accentColor,
-                                contentColor = OnGoldDark
-                            )
-                        ) {
-                            Text("Add", style = MaterialTheme.typography.labelLarge)
-                        }
+                            enabled = newChecklistItemText.isNotBlank()
+                        )
                     }
                 }
             }
 
             // Notes Card
             TaskyStaggeredReveal(index = 8) {
-                TaskyCard {
+                TaskyCard(cornerRadius = 28.dp) {
+                    TaskySectionLabel(text = "Notes")
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
-                        label = { Text("Additional notes") },
                         placeholder = { Text("Type any extra details or links...") },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(104.dp),
-                        shape = RoundedCornerShape(20.dp),
+                            .heightIn(min = 104.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = taskyTextFieldColors(accentColor)
                     )
                 }

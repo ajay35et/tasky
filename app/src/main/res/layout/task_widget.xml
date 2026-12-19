@@ -16,7 +16,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Tasky"
-            android:textColor="#FFD642"
+            android:textColor="#7462DB"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -26,8 +26,9 @@
             android:layout_height="wrap_content"
             android:layout_alignParentEnd="true"
             android:text="Dec 17"
-            android:textColor="#8A867C"
-            android:textSize="12sp" />
+            android:textColor="#6B6883"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </RelativeLayout>
 
     <TextView
@@ -35,16 +36,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Today: 0/0 done"
-        android:textColor="#FCFFFA"
-        android:textSize="14sp"
-        android:layout_marginBottom="6dp" />
+        android:textColor="#14131F"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="4dp" />
 
     <TextView
         android:id="@+id/widget_next_reminder"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="@string/all_caught_up"
-        android:textColor="#B3FCFFFA"
+        android:textColor="#3B3952"
         android:textSize="12sp"
         android:layout_marginBottom="12dp" />
 
@@ -53,16 +55,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:background="#29FFD642"
+        android:background="@drawable/bg_widget_button"
         android:clickable="true"
         android:focusable="true"
-        android:padding="10dp">
+        android:paddingVertical="10dp"
+        android:paddingHorizontal="14dp">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/widget_add_task"
-            android:textColor="#FFD642"
+            android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>

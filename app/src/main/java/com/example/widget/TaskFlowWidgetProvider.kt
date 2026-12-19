@@ -11,6 +11,7 @@ import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
+import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
 import com.example.ui.findNextReminder
 import kotlinx.coroutines.CoroutineScope
@@ -93,7 +94,10 @@ class TaskFlowWidgetProvider : AppWidgetProvider() {
                 val snoozes = SnoozeStorage.getAllSnoozes(context)
                 val nextInfo = findNextReminder(allTasks, snoozes, currentTime)
 
-                val nextReminderText = if (nextInfo != null) {
+                val isMuted = MuteStorage.isMuted(context)
+                val nextReminderText = if (isMuted) {
+                    "Reminders muted"
+                } else if (nextInfo != null) {
                     val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
                     val prefix = if (nextInfo.isSnoozed) "Snoozed" else "Next"
                     "$prefix: ${nextInfo.task.title} at ${timeFormat.format(nextInfo.triggerTimeMillis)}"

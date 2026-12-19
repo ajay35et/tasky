@@ -19,127 +19,106 @@ private val isRunningUnderRobolectric: Boolean by lazy {
         }
 }
 
-val BricolageGrotesqueFamily: FontFamily = if (isRunningUnderRobolectric) {
+// Urbanist variable font downloaded via font-util into res/font/urbanist.ttf
+val UrbanistFontFamily: FontFamily = if (isRunningUnderRobolectric) {
     FontFamily.SansSerif
 } else {
     FontFamily(
-        Font(R.font.bricolage_grotesque, FontWeight.Normal),
-        Font(R.font.bricolage_grotesque, FontWeight.Medium),
-        Font(R.font.bricolage_grotesque, FontWeight.SemiBold),
-        Font(R.font.bricolage_grotesque, FontWeight.Bold),
-        Font(R.font.bricolage_grotesque, FontWeight.ExtraBold),
-        Font(R.font.bricolage_grotesque, FontWeight.Black)
-    )
-}
-
-val InstrumentSansFamily: FontFamily = if (isRunningUnderRobolectric) {
-    FontFamily.SansSerif
-} else {
-    FontFamily(
-        Font(R.font.instrument_sans, FontWeight.Normal),
-        Font(R.font.instrument_sans, FontWeight.Medium),
-        Font(R.font.instrument_sans, FontWeight.SemiBold),
-        Font(R.font.instrument_sans, FontWeight.Bold)
-    )
-}
-
-val RobotoNumericFamily: FontFamily = if (isRunningUnderRobolectric) {
-    FontFamily.SansSerif
-} else {
-    FontFamily(
-        Font(R.font.roboto, FontWeight.Medium),
-        Font(R.font.roboto, FontWeight.Bold),
-        Font(R.font.roboto, FontWeight.Black)
+        Font(R.font.urbanist, FontWeight.Normal),    // 400
+        Font(R.font.urbanist, FontWeight.Medium),    // 500
+        Font(R.font.urbanist, FontWeight.SemiBold),  // 600
+        Font(R.font.urbanist, FontWeight.Bold),      // 700
+        Font(R.font.urbanist, FontWeight.ExtraBold)  // 800
     )
 }
 
 fun TextStyle.tnum(weight: FontWeight = this.fontWeight ?: FontWeight.Bold): TextStyle =
     this.copy(
-        fontFamily = RobotoNumericFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = weight,
         fontFeatureSettings = "tnum"
     )
 
 val Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
-        fontWeight = FontWeight.Black,
-        fontSize = 48.sp,
-        lineHeight = 52.sp,
-        letterSpacing = (-1.4).sp
+        fontFamily = UrbanistFontFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 40.sp,
+        lineHeight = 46.sp,
+        letterSpacing = (-1.0).sp
     ),
     displayMedium = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 36.sp,
+        fontSize = 34.sp,
         lineHeight = 40.sp,
         letterSpacing = (-0.8).sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 30.sp,
+        fontSize = 28.sp,
         lineHeight = 34.sp,
-        letterSpacing = (-0.6).sp
+        letterSpacing = (-0.5).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = UrbanistFontFamily,
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 24.sp,
-        lineHeight = 28.sp,
+        lineHeight = 30.sp,
         letterSpacing = (-0.3).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 24.sp,
+        lineHeight = 26.sp,
         letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 16.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = InstrumentSansFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 23.sp,
+        lineHeight = 22.sp,
         letterSpacing = 0.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = InstrumentSansFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = InstrumentSansFamily,
-        fontWeight = FontWeight.Normal,
+        fontFamily = UrbanistFontFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 18.sp,
         letterSpacing = 0.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 15.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = UrbanistFontFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.sp
+        lineHeight = 17.sp,
+        letterSpacing = 0.1.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = BricolageGrotesqueFamily,
+        fontFamily = UrbanistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
