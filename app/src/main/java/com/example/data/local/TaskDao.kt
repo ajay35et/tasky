@@ -11,6 +11,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE isArchived = 0 ORDER BY dueDate ASC, startTime ASC")
     fun getAllTasks(): Flow<List<Task>>
 
+    @Query("SELECT * FROM tasks ORDER BY id ASC")
+    suspend fun getAllTasksForBackup(): List<Task>
+
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun getTaskById(id: Int): Task?
 
@@ -48,6 +51,9 @@ interface CategoryDao {
     @Query("SELECT * FROM categories ORDER BY id ASC")
     fun getAllCategories(): Flow<List<Category>>
 
+    @Query("SELECT * FROM categories ORDER BY id ASC")
+    suspend fun getAllCategoriesList(): List<Category>
+
     @Query("SELECT name FROM categories")
     suspend fun getAllCategoryNames(): List<String>
 
@@ -74,6 +80,9 @@ interface CategoryDao {
 interface ReminderHistoryDao {
     @Query("SELECT * FROM reminder_history ORDER BY triggeredTime DESC")
     fun getAllHistory(): Flow<List<ReminderHistory>>
+
+    @Query("SELECT * FROM reminder_history ORDER BY triggeredTime ASC")
+    suspend fun getAllHistoryList(): List<ReminderHistory>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHistory(history: ReminderHistory)

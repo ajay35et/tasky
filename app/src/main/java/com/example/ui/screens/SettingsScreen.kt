@@ -1,7 +1,8 @@
 package com.example.ui.screens
 
-import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -35,6 +36,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
+import com.example.data.backup.BackupManager
+import com.example.data.backup.ExportBackupResult
+import com.example.data.backup.ImportBackupResult
 import com.example.ui.TaskViewModel
 import com.example.ui.UpdateUiState
 import com.example.ui.components.checkReminderHealth
@@ -44,9 +48,7 @@ import com.example.ui.components.openFullScreenIntentSettings
 import com.example.ui.components.openNotificationSettings
 import com.example.ui.components.openOverlaySettings
 import com.example.ui.theme.*
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -67,14 +69,57 @@ fun SettingsScreen(
     val autoUpdateNotificationsEnabled by viewModel.autoUpdateNotificationsEnabled.collectAsState()
     val lastUpdateCheckTime by viewModel.lastUpdateCheckTime.collectAsState()
     val updateUiState by viewModel.updateUiState.collectAsState()
+    val backupInProgress by viewModel.backupInProgress.collectAsState()
 
     val accentColor = MaterialTheme.colorScheme.primary
     val taskyColors = LocalTaskyColors.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportEncryptedBackup(uri) { result ->
+                val message = when (result) {
+                    is ExportBackupResult.Success -> {
+                        val noun = if (result.exportedTaskCount == 1) "task" else "tasks"
+                        "Exported ${result.exportedTaskCount} $noun to .tasky file"
+                    }
+                    is ExportBackupResult.Error -> result.message
+                }
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importEncryptedBackup(uri) { result ->
+                val message = when (result) {
+                    is ImportBackupResult.Success -> {
+                        val taskNoun = if (result.importedTaskCount == 1) "task" else "tasks"
+                        val dupNoun = if (result.skippedDuplicateTaskCount == 1) "duplicate" else "duplicates"
+                        "Imported ${result.importedTaskCount} new $taskNoun (${result.skippedDuplicateTaskCount} $dupNoun skipped)"
+                    }
+                    is ImportBackupResult.Error -> result.message
+                }
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+        }
+    }
 
     var showClearHistoryDialog by remember { mutableStateOf(false) }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -518,7 +563,7 @@ fun SettingsScreen(
                             contentDescription = "Backup"
                         )
                         Text(
-                            text = "Tasky stores your tasks locally in SQLite. Export or restore a backup file at any time.",
+                            text = "Export an encrypted .tasky snapshot offline, or merge-import one without losing existing tasks or settings.",
                             style = MaterialTheme.typography.bodySmall,
                             color = taskyColors.textSecondary
                         )
@@ -531,17 +576,29 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         TaskyPrimaryButton(
-                            text = "Export db",
-                            onClick = { exportDatabaseBackup(context) },
+                            text = if (backupInProgress) "Working..." else "Export .tasky",
+                            onClick = {
+                                if (!backupInProgress) {
+                                    exportBackupLauncher.launch(BackupManager.generateBackupFileName())
+                                }
+                            },
                             icon = Icons.Filled.CloudUpload,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_backup_button")
                         )
 
                         TaskyOutlinedButton(
-                            text = "Restore db",
-                            onClick = { importDatabaseBackup(context) },
+                            text = "Merge import",
+                            onClick = {
+                                if (!backupInProgress) {
+                                    importBackupLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                                }
+                            },
                             icon = Icons.Filled.CloudDownload,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_backup_button")
                         )
                     }
                 }
@@ -960,44 +1017,6 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
-    }
-}
-
-private fun exportDatabaseBackup(context: Context) {
-    try {
-        val dbFile = context.getDatabasePath("taskflow_db")
-        if (dbFile.exists()) {
-            val backupFile = File(context.getExternalFilesDir(null), "taskflow_db_backup.sqlite")
-            FileInputStream(dbFile).use { input ->
-                FileOutputStream(backupFile).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            Toast.makeText(context, "Database backed up successfully!", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(context, "Database file not found yet. Add some tasks first.", Toast.LENGTH_SHORT).show()
-        }
-    } catch (e: Exception) {
-        Toast.makeText(context, "Backup failed: ${e.message}", Toast.LENGTH_LONG).show()
-    }
-}
-
-private fun importDatabaseBackup(context: Context) {
-    try {
-        val backupFile = File(context.getExternalFilesDir(null), "taskflow_db_backup.sqlite")
-        if (backupFile.exists()) {
-            val dbFile = context.getDatabasePath("taskflow_db")
-            FileInputStream(backupFile).use { input ->
-                FileOutputStream(dbFile).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            Toast.makeText(context, "Database restored! Restart app to load.", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(context, "No backup file found. Export a backup first.", Toast.LENGTH_LONG).show()
-        }
-    } catch (e: Exception) {
-        Toast.makeText(context, "Restore failed: ${e.message}", Toast.LENGTH_LONG).show()
     }
 }
 

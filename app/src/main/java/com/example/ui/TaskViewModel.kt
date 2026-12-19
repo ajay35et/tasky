@@ -2,10 +2,15 @@ package com.example.ui
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.backup.BackupManager
+import com.example.data.backup.ExportBackupResult
+import com.example.data.backup.ImportBackupResult
+import com.example.data.local.AppDatabase
 import com.example.data.model.Category
 import com.example.data.model.DefaultCategories
 import com.example.data.model.ReminderHistory
@@ -182,6 +187,9 @@ class TaskViewModel(
 
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
+
+    private val _backupInProgress = MutableStateFlow(false)
+    val backupInProgress: StateFlow<Boolean> = _backupInProgress.asStateFlow()
 
     // Filtered Tasks
     val filteredTasks: StateFlow<List<Task>> = combine(
@@ -669,6 +677,52 @@ class TaskViewModel(
             return
         }
         _updateUiState.value = UpdateUiState.Idle
+    }
+
+    fun exportEncryptedBackup(
+        uri: Uri,
+        onResult: (ExportBackupResult) -> Unit
+    ) {
+        if (_backupInProgress.value) return
+        viewModelScope.launch {
+            _backupInProgress.value = true
+            try {
+                val database = AppDatabase.getDatabase(context, viewModelScope)
+                val result = BackupManager.exportToUri(
+                    context = context,
+                    uri = uri,
+                    database = database,
+                    settingsDataStore = settingsDataStore
+                )
+                onResult(result)
+            } finally {
+                _backupInProgress.value = false
+            }
+        }
+    }
+
+    fun importEncryptedBackup(
+        uri: Uri,
+        onResult: (ImportBackupResult) -> Unit
+    ) {
+        if (_backupInProgress.value) return
+        viewModelScope.launch {
+            _backupInProgress.value = true
+            try {
+                val database = AppDatabase.getDatabase(context, viewModelScope)
+                val result = BackupManager.importFromUri(
+                    context = context,
+                    uri = uri,
+                    database = database
+                )
+                if (result is ImportBackupResult.Success) {
+                    updateWidget()
+                }
+                onResult(result)
+            } finally {
+                _backupInProgress.value = false
+            }
+        }
     }
 
     private fun updateWidget() {
