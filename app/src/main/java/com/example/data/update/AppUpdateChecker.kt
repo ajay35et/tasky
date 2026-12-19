@@ -3,26 +3,53 @@ package com.example.data.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+
+sealed class ApkDownloadResult {
+    data class Success(val apkFile: File) : ApkDownloadResult()
+    data class Error(val message: String) : ApkDownloadResult()
+    data object Cancelled : ApkDownloadResult()
+}
 
 object AppUpdateChecker {
 
     private const val TAG = "AppUpdateChecker"
+    private const val UPDATE_APK_FILE_NAME = "tasky-update.apk"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .build()
     }
 
@@ -53,7 +80,7 @@ object AppUpdateChecker {
                 val betaRelease = fetchVersionJson(AppUpdateConfig.betaVersionUrl)
                 if (betaRelease != null && betaRelease.latestVersionCode > currentCode) {
                     chosenRelease = betaRelease
-                    fromBetaChannel = betaRelease.isPrerelease || true
+                    fromBetaChannel = true
                 } else {
                     // Fallback to version.json if version_beta.json is missing, fails, or is older/equal
                     val stableRelease = fetchVersionJson(AppUpdateConfig.stableVersionUrl)
@@ -130,34 +157,185 @@ object AppUpdateChecker {
         }
     }
 
-    fun openReleaseDownload(context: Context, rawApkUrl: String) {
-        val candidate = rawApkUrl.trim()
-        val safeUrl = when {
-            candidate.startsWith("https://", ignoreCase = true) -> candidate
-            AppUpdateConfig.isConfigured -> AppUpdateConfig.releasesFallbackUrl
-            else -> ""
+    fun getUpdateApkFile(context: Context): File {
+        val externalDownloads = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+        val dir = if (externalDownloads != null) {
+            externalDownloads
+        } else {
+            File(context.cacheDir, "updates")
         }
-        if (safeUrl.isEmpty()) {
-            Toast.makeText(
-                context,
-                "Release URL is not configured yet.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return File(dir, UPDATE_APK_FILE_NAME)
+    }
+
+    suspend fun downloadApk(
+        context: Context,
+        rawApkUrl: String,
+        onCallCreated: (Call) -> Unit = {},
+        onProgress: (progressPercent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): ApkDownloadResult = withContext(Dispatchers.IO) {
+        val apkUrl = rawApkUrl.trim()
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext ApkDownloadResult.Error(
+                "Invalid APK download URL. Expected an HTTPS link."
+            )
         }
 
+        val targetFile = getUpdateApkFile(context)
+        val tempFile = File(targetFile.parentFile, "$UPDATE_APK_FILE_NAME.part")
+        if (tempFile.exists()) {
+            tempFile.delete()
+        }
+
+        var call: Call? = null
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+            val request = Request.Builder()
+                .url(apkUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                .build()
+
+            call = downloadClient.newCall(request)
+            onCallCreated(call)
+
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    tempFile.delete()
+                    return@withContext ApkDownloadResult.Error(
+                        "Download failed (HTTP ${response.code}). Please try again."
+                    )
+                }
+
+                val body = response.body ?: run {
+                    tempFile.delete()
+                    return@withContext ApkDownloadResult.Error("Server returned an empty APK file.")
+                }
+
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
+                var lastReportedTime = 0L
+                var lastReportedPercent = -2
+
+                withContext(Dispatchers.Main) {
+                    onProgress(if (totalBytes > 0L) 0 else -1, 0L, totalBytes)
+                }
+
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+
+                            val now = System.currentTimeMillis()
+                            val percent = if (totalBytes > 0L) {
+                                ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            } else {
+                                -1
+                            }
+
+                            val shouldReport = (now - lastReportedTime >= 90L) ||
+                                (percent != lastReportedPercent && percent == 100)
+                            if (shouldReport) {
+                                lastReportedTime = now
+                                lastReportedPercent = percent
+                                val snapBytes = downloadedBytes
+                                withContext(Dispatchers.Main) {
+                                    onProgress(percent, snapBytes, totalBytes)
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (!tempFile.exists() || tempFile.length() <= 0L) {
+                    tempFile.delete()
+                    return@withContext ApkDownloadResult.Error("Downloaded file is empty or incomplete.")
+                }
+
+                if (targetFile.exists()) {
+                    targetFile.delete()
+                }
+                val moved = tempFile.renameTo(targetFile)
+                val finalFile = if (moved) {
+                    targetFile
+                } else {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                    targetFile
+                }
+
+                val finalSize = finalFile.length()
+                withContext(Dispatchers.Main) {
+                    onProgress(100, finalSize, if (totalBytes > 0L) totalBytes else finalSize)
+                }
+
+                Log.d(TAG, "APK downloaded successfully to ${finalFile.absolutePath} ($finalSize bytes)")
+                ApkDownloadResult.Success(finalFile)
+            }
+        } catch (e: CancellationException) {
+            tempFile.delete()
+            Log.d(TAG, "APK download cancelled")
+            ApkDownloadResult.Cancelled
+        } catch (e: Exception) {
+            tempFile.delete()
+            if (call?.isCanceled() == true) {
+                Log.d(TAG, "APK download cancelled via OkHttp Call")
+                ApkDownloadResult.Cancelled
+            } else {
+                Log.e(TAG, "APK download error", e)
+                ApkDownloadResult.Error(e.localizedMessage ?: "Failed to download update.")
+            }
+        }
+    }
+
+    fun canRequestPackageInstalls(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    fun createInstallUnknownAppsIntent(context: Context): Intent {
+        return Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        )
+    }
+
+    fun launchApkInstall(context: Context, apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            Toast.makeText(context, "Update file not found. Please download again.", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        return try {
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            true
         } catch (e: Exception) {
-            Log.e(TAG, "Could not open release URL: $safeUrl", e)
+            Log.e(TAG, "Failed to launch APK installer", e)
             Toast.makeText(
                 context,
-                "No browser found to open update link.",
-                Toast.LENGTH_SHORT
+                "Could not open package installer: ${e.localizedMessage ?: "unknown error"}",
+                Toast.LENGTH_LONG
             ).show()
+            false
         }
     }
 }

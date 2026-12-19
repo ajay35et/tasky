@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -78,6 +80,8 @@ fun DashboardScreen(
     val nextInfo by viewModel.nextReminderInfo.collectAsState()
     val reminderSetupPromptShown by viewModel.reminderSetupPromptShown.collectAsState()
     val username by viewModel.username.collectAsState()
+    val availableUpdate by viewModel.availableUpdate.collectAsState()
+    val availableUpdateIsBeta by viewModel.availableUpdateIsBeta.collectAsState()
     val taskyColors = LocalTaskyColors.current
     val animationsEnabled = rememberAnimationsEnabled()
     var longPressedTask by remember { mutableStateOf<Task?>(null) }
@@ -235,29 +239,85 @@ fun DashboardScreen(
     Scaffold(
         containerColor = bgBase,
         floatingActionButton = {
-            val fabInteraction = remember { MutableInteractionSource() }
-            FloatingActionButton(
-                onClick = onNavigateToCreateTask,
-                interactionSource = fabInteraction,
-                containerColor = accentColor,
-                contentColor = OnGoldDark,
-                shape = CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
-                modifier = Modifier
-                    .drawBehind {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(BrandAmber.copy(alpha = 0.35f), Color.Transparent),
-                                center = Offset(size.width / 2f, size.height / 2f),
-                                radius = size.maxDimension * 0.85f
-                            ),
-                            radius = size.maxDimension * 0.85f,
-                            center = Offset(size.width / 2f, size.height / 2f)
-                        )
-                    }
-                    .taskyPressScale(fabInteraction)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Add task")
+                val updateRelease = availableUpdate
+                AnimatedVisibility(
+                    visible = updateRelease != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    val updateInteraction = remember { MutableInteractionSource() }
+                    val isBeta = availableUpdateIsBeta || updateRelease?.isPrerelease == true
+                    val badgeColor = if (isBeta) InfoBlue else accentColor
+                    val buttonBg = if (taskyColors.isDark) {
+                        taskyColors.cardElevated
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
+                    Surface(
+                        onClick = { viewModel.reopenUpdateDialog() },
+                        interactionSource = updateInteraction,
+                        shape = CircleShape,
+                        color = buttonBg,
+                        border = BorderStroke(1.5.dp, badgeColor.copy(alpha = 0.85f)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .taskyPressScale(updateInteraction)
+                            .testTag("update_available_fab_button")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = updateRelease?.let {
+                                    "Update available version ${it.latestVersionName}"
+                                } ?: "Update available",
+                                tint = badgeColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 8.dp, end = 8.dp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(DangerCrimson)
+                                    .border(1.dp, buttonBg, CircleShape)
+                            )
+                        }
+                    }
+                }
+
+                val fabInteraction = remember { MutableInteractionSource() }
+                FloatingActionButton(
+                    onClick = onNavigateToCreateTask,
+                    interactionSource = fabInteraction,
+                    containerColor = accentColor,
+                    contentColor = OnGoldDark,
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+                    modifier = Modifier
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(BrandAmber.copy(alpha = 0.35f), Color.Transparent),
+                                    center = Offset(size.width / 2f, size.height / 2f),
+                                    radius = size.maxDimension * 0.85f
+                                ),
+                                radius = size.maxDimension * 0.85f,
+                                center = Offset(size.width / 2f, size.height / 2f)
+                            )
+                        }
+                        .taskyPressScale(fabInteraction)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add task")
+                }
             }
         },
         bottomBar = {

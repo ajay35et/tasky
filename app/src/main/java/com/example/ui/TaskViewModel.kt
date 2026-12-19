@@ -188,6 +188,12 @@ class TaskViewModel(
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<GitHubReleaseVersion?>(null)
+    val availableUpdate: StateFlow<GitHubReleaseVersion?> = _availableUpdate.asStateFlow()
+
+    private val _availableUpdateIsBeta = MutableStateFlow(false)
+    val availableUpdateIsBeta: StateFlow<Boolean> = _availableUpdateIsBeta.asStateFlow()
+
     private val _backupInProgress = MutableStateFlow(false)
     val backupInProgress: StateFlow<Boolean> = _backupInProgress.asStateFlow()
 
@@ -639,6 +645,8 @@ class TaskViewModel(
 
             _updateUiState.value = when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
+                    _availableUpdate.value = result.release
+                    _availableUpdateIsBeta.value = result.fromBetaChannel
                     settingsDataStore.setLastNotifiedVersionCode(result.release.latestVersionCode)
                     UpdateUiState.Available(
                         release = result.release,
@@ -647,6 +655,8 @@ class TaskViewModel(
                     )
                 }
                 is UpdateCheckResult.UpToDate -> {
+                    _availableUpdate.value = null
+                    _availableUpdateIsBeta.value = false
                     if (isManual) {
                         UpdateUiState.UpToDate(
                             currentVersionName = result.currentVersionName,
@@ -669,6 +679,15 @@ class TaskViewModel(
                 }
             }
         }
+    }
+
+    fun reopenUpdateDialog() {
+        val release = _availableUpdate.value ?: return
+        _updateUiState.value = UpdateUiState.Available(
+            release = release,
+            isBetaChannel = _availableUpdateIsBeta.value,
+            manual = true
+        )
     }
 
     fun dismissUpdateDialog() {

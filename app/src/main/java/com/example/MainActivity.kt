@@ -137,15 +137,24 @@ class MainActivity : ComponentActivity() {
             val accentHex by viewModel.accentColor.collectAsState()
             val updateUiState by viewModel.updateUiState.collectAsState()
 
-            LaunchedEffect(splashFinished, openedFromUpdateNotification) {
-                if (splashFinished) {
-                    viewModel.checkForUpdates(
-                        isManual = openedFromUpdateNotification,
-                        force = openedFromUpdateNotification
-                    )
-                    if (openedFromUpdateNotification) {
-                        openedFromUpdateNotification = false
+            LaunchedEffect(Unit) {
+                viewModel.checkForUpdates(
+                    isManual = openedFromUpdateNotification,
+                    force = true
+                )
+                if (openedFromUpdateNotification) {
+                    openedFromUpdateNotification = false
+                }
+            }
+
+            LaunchedEffect(openedFromUpdateNotification) {
+                if (openedFromUpdateNotification) {
+                    if (viewModel.availableUpdate.value != null) {
+                        viewModel.reopenUpdateDialog()
+                    } else {
+                        viewModel.checkForUpdates(isManual = true, force = true)
                     }
+                    openedFromUpdateNotification = false
                 }
             }
 
