@@ -111,7 +111,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
 
-      - name: Update version.json or version_beta.json
+      - name: Update version.json
         env:
           TAG_NAME: ${{ github.event.release.tag_name }}
           IS_PRERELEASE: ${{ github.event.release.prerelease }}
@@ -150,7 +150,7 @@ jobs:
           version_code = int(code_match.group(1)) if code_match else 1
           version_name = name_match.group(1) if name_match else (tag_name.lstrip("vV") or "1.0")
 
-          target_file = "version_beta.json" if is_prerelease else "version.json"
+          target_file = "version.json"
 
           payload = {
               "latestVersionCode": version_code,
