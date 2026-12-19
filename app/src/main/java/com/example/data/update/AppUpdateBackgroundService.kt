@@ -10,7 +10,6 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -30,6 +29,30 @@ object AppUpdateNotificationHelper {
     const val CHANNEL_NAME = "App Updates"
     const val NOTIFICATION_ID = 94001
     const val EXTRA_OPEN_UPDATE_CHECK = "extra_open_update_check"
+    const val EXTRA_RELEASE_VERSION_CODE = "extra_release_version_code"
+    const val EXTRA_RELEASE_VERSION_NAME = "extra_release_version_name"
+    const val EXTRA_RELEASE_APK_URL = "extra_release_apk_url"
+    const val EXTRA_RELEASE_CHANGELOG = "extra_release_changelog"
+    const val EXTRA_RELEASE_FORCE_UPDATE = "extra_release_force_update"
+    const val EXTRA_RELEASE_IS_PRERELEASE = "extra_release_is_prerelease"
+    const val EXTRA_RELEASE_IS_BETA_CHANNEL = "extra_release_is_beta_channel"
+
+    fun extractReleaseFromIntent(intent: Intent?): Pair<GitHubReleaseVersion, Boolean>? {
+        if (intent == null) return null
+        val versionCode = intent.getIntExtra(EXTRA_RELEASE_VERSION_CODE, 0)
+        val versionName = intent.getStringExtra(EXTRA_RELEASE_VERSION_NAME).orEmpty()
+        if (versionCode <= 0 || versionName.isBlank()) return null
+        val release = GitHubReleaseVersion(
+            latestVersionCode = versionCode,
+            latestVersionName = versionName,
+            apkUrl = intent.getStringExtra(EXTRA_RELEASE_APK_URL).orEmpty(),
+            changelog = intent.getStringExtra(EXTRA_RELEASE_CHANGELOG).orEmpty(),
+            forceUpdate = intent.getBooleanExtra(EXTRA_RELEASE_FORCE_UPDATE, false),
+            isPrerelease = intent.getBooleanExtra(EXTRA_RELEASE_IS_PRERELEASE, false)
+        )
+        val isBeta = intent.getBooleanExtra(EXTRA_RELEASE_IS_BETA_CHANNEL, release.isPrerelease)
+        return release to isBeta
+    }
 
     fun showUpdateAvailableNotification(
         context: Context,
@@ -55,6 +78,13 @@ object AppUpdateNotificationHelper {
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_UPDATE_CHECK, true)
+            putExtra(EXTRA_RELEASE_VERSION_CODE, release.latestVersionCode)
+            putExtra(EXTRA_RELEASE_VERSION_NAME, release.latestVersionName)
+            putExtra(EXTRA_RELEASE_APK_URL, release.apkUrl)
+            putExtra(EXTRA_RELEASE_CHANGELOG, release.changelog)
+            putExtra(EXTRA_RELEASE_FORCE_UPDATE, release.forceUpdate)
+            putExtra(EXTRA_RELEASE_IS_PRERELEASE, release.isPrerelease)
+            putExtra(EXTRA_RELEASE_IS_BETA_CHANNEL, isBeta)
         }
         val openAppPendingIntent = PendingIntent.getActivity(
             context,
@@ -78,24 +108,11 @@ object AppUpdateNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(openAppPendingIntent)
             .setAutoCancel(true)
-
-        val safeApkUrl = release.apkUrl.trim()
-        if (safeApkUrl.startsWith("https://", ignoreCase = true)) {
-            val downloadIntent = Intent(Intent.ACTION_VIEW, Uri.parse(safeApkUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val downloadPendingIntent = PendingIntent.getActivity(
-                context,
-                NOTIFICATION_ID + 1,
-                downloadIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
+            .addAction(
                 android.R.drawable.stat_sys_download,
-                "Download",
-                downloadPendingIntent
+                "Update now",
+                openAppPendingIntent
             )
-        }
 
         nm.notify(NOTIFICATION_ID, builder.build())
     }

@@ -257,39 +257,69 @@ fun DashboardScreen(
                     } else {
                         MaterialTheme.colorScheme.surface
                     }
-                    Surface(
-                        onClick = { viewModel.reopenUpdateDialog() },
-                        interactionSource = updateInteraction,
-                        shape = CircleShape,
-                        color = buttonBg,
-                        border = BorderStroke(1.5.dp, badgeColor.copy(alpha = 0.85f)),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .taskyPressScale(updateInteraction)
-                            .testTag("update_available_fab_button")
+                    val tooltipLabel = updateRelease?.let {
+                        "Update available v${it.latestVersionName}"
+                    } ?: "Update available"
+                    val pulseScale = if (animationsEnabled) {
+                        val pulseTransition = rememberInfiniteTransition(label = "update_fab_pulse")
+                        val anim by pulseTransition.animateFloat(
+                            initialValue = 1.0f,
+                            targetValue = 1.08f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "update_fab_scale"
+                        )
+                        anim
+                    } else {
+                        1.0f
+                    }
+                    TooltipBox(
+                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        tooltip = {
+                            PlainTooltip {
+                                Text(tooltipLabel)
+                            }
+                        },
+                        state = rememberTooltipState()
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
+                        Surface(
+                            onClick = { viewModel.reopenUpdateDialog() },
+                            interactionSource = updateInteraction,
+                            shape = CircleShape,
+                            color = buttonBg,
+                            border = BorderStroke(1.5.dp, badgeColor.copy(alpha = 0.85f)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .graphicsLayer {
+                                    scaleX = pulseScale
+                                    scaleY = pulseScale
+                                }
+                                .taskyPressScale(updateInteraction)
+                                .testTag("update_available_fab_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdate,
-                                contentDescription = updateRelease?.let {
-                                    "Update available version ${it.latestVersionName}"
-                                } ?: "Update available",
-                                tint = badgeColor,
-                                modifier = Modifier.size(22.dp)
-                            )
                             Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(top = 8.dp, end = 8.dp)
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(DangerCrimson)
-                                    .border(1.dp, buttonBg, CircleShape)
-                            )
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = tooltipLabel,
+                                    tint = badgeColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 8.dp, end = 8.dp)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(DangerCrimson)
+                                        .border(1.dp, buttonBg, CircleShape)
+                                )
+                            }
                         }
                     }
                 }

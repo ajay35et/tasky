@@ -194,6 +194,8 @@ class TaskViewModel(
     private val _availableUpdateIsBeta = MutableStateFlow(false)
     val availableUpdateIsBeta: StateFlow<Boolean> = _availableUpdateIsBeta.asStateFlow()
 
+    private var dismissedVersionCodeInSession: Int? = null
+
     private val _backupInProgress = MutableStateFlow(false)
     val backupInProgress: StateFlow<Boolean> = _backupInProgress.asStateFlow()
 
@@ -625,21 +627,30 @@ class TaskViewModel(
 
     fun checkForUpdates(isManual: Boolean = true, force: Boolean = true) {
         viewModelScope.launch {
-            if (_updateUiState.value is UpdateUiState.Checking) return@launch
+            val previousState = _updateUiState.value
+            if (previousState is UpdateUiState.Checking) return@launch
 
             val now = System.currentTimeMillis()
             if (!isManual && !force) {
                 val lastCheck = settingsDataStore.lastUpdateCheckTimeFlow.first()
-                if (now - lastCheck < 6 * 60 * 60 * 1000L) {
+                if (now - lastCheck < 10 * 60 * 1000L) {
                     return@launch
                 }
             }
 
-            _updateUiState.value = UpdateUiState.Checking(manual = isManual)
+            if (isManual || previousState !is UpdateUiState.Available) {
+                _updateUiState.value = UpdateUiState.Checking(manual = isManual)
+            }
             val isBeta = settingsDataStore.betaTesterFlow.first()
-            val result = AppUpdateChecker.checkForUpdate(isBetaTester = isBeta)
+            var result = AppUpdateChecker.checkForUpdate(isBetaTester = isBeta)
 
-            if (result !is UpdateCheckResult.NotConfigured) {
+            if (!isManual && result is UpdateCheckResult.Error) {
+                Log.w("TaskViewModel", "Auto update check failed (${result.message}); retrying once...")
+                delay(1500L)
+                result = AppUpdateChecker.checkForUpdate(isBetaTester = isBeta)
+            }
+
+            if (result is UpdateCheckResult.UpdateAvailable || result is UpdateCheckResult.UpToDate) {
                 settingsDataStore.setLastUpdateCheckTime(System.currentTimeMillis())
             }
 
@@ -648,15 +659,26 @@ class TaskViewModel(
                     _availableUpdate.value = result.release
                     _availableUpdateIsBeta.value = result.fromBetaChannel
                     settingsDataStore.setLastNotifiedVersionCode(result.release.latestVersionCode)
-                    UpdateUiState.Available(
-                        release = result.release,
-                        isBetaChannel = result.fromBetaChannel,
-                        manual = isManual
-                    )
+                    val suppressedForSession = !isManual &&
+                        !result.release.forceUpdate &&
+                        dismissedVersionCodeInSession == result.release.latestVersionCode
+                    if (suppressedForSession) {
+                        UpdateUiState.Idle
+                    } else {
+                        if (isManual) {
+                            dismissedVersionCodeInSession = null
+                        }
+                        UpdateUiState.Available(
+                            release = result.release,
+                            isBetaChannel = result.fromBetaChannel,
+                            manual = isManual
+                        )
+                    }
                 }
                 is UpdateCheckResult.UpToDate -> {
                     _availableUpdate.value = null
                     _availableUpdateIsBeta.value = false
+                    dismissedVersionCodeInSession = null
                     if (isManual) {
                         UpdateUiState.UpToDate(
                             currentVersionName = result.currentVersionName,
@@ -668,11 +690,20 @@ class TaskViewModel(
                     }
                 }
                 UpdateCheckResult.NotConfigured -> {
-                    if (isManual) UpdateUiState.NotConfigured(manual = true) else UpdateUiState.Idle
+                    if (isManual) {
+                        UpdateUiState.NotConfigured(manual = true)
+                    } else if (previousState is UpdateUiState.Available) {
+                        previousState
+                    } else {
+                        UpdateUiState.Idle
+                    }
                 }
                 is UpdateCheckResult.Error -> {
+                    Log.w("TaskViewModel", "Update check error (manual=$isManual): ${result.message}")
                     if (isManual) {
                         UpdateUiState.Error(message = result.message, manual = true)
+                    } else if (previousState is UpdateUiState.Available) {
+                        previousState
                     } else {
                         UpdateUiState.Idle
                     }
@@ -681,8 +712,20 @@ class TaskViewModel(
         }
     }
 
+    fun showUpdateFromNotification(release: GitHubReleaseVersion, isBetaChannel: Boolean) {
+        _availableUpdate.value = release
+        _availableUpdateIsBeta.value = isBetaChannel
+        dismissedVersionCodeInSession = null
+        _updateUiState.value = UpdateUiState.Available(
+            release = release,
+            isBetaChannel = isBetaChannel,
+            manual = true
+        )
+    }
+
     fun reopenUpdateDialog() {
         val release = _availableUpdate.value ?: return
+        dismissedVersionCodeInSession = null
         _updateUiState.value = UpdateUiState.Available(
             release = release,
             isBetaChannel = _availableUpdateIsBeta.value,
@@ -694,6 +737,9 @@ class TaskViewModel(
         val current = _updateUiState.value
         if (current is UpdateUiState.Available && current.release.forceUpdate) {
             return
+        }
+        if (current is UpdateUiState.Available) {
+            dismissedVersionCodeInSession = current.release.latestVersionCode
         }
         _updateUiState.value = UpdateUiState.Idle
     }

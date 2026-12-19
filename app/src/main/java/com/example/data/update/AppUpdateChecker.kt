@@ -128,25 +128,27 @@ object AppUpdateChecker {
 
     private fun fetchVersionJson(url: String): GitHubReleaseVersion? {
         return try {
+            val separator = if (url.contains("?")) "&" else "?"
+            val cacheBustedUrl = "$url${separator}t=${System.currentTimeMillis()}"
             val request = Request.Builder()
-                .url(url)
+                .url(cacheBustedUrl)
                 .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("Accept", "application/json")
                 .build()
 
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.w(TAG, "Fetch failed ($url) HTTP ${response.code}")
+                    Log.w(TAG, "Fetch failed ($cacheBustedUrl) HTTP ${response.code}")
                     return null
                 }
                 val body = response.body?.string()?.trim()
                 if (body.isNullOrEmpty()) {
-                    Log.w(TAG, "Empty response body from $url")
+                    Log.w(TAG, "Empty response body from $cacheBustedUrl")
                     return null
                 }
                 val parsed = versionAdapter.fromJson(body)
                 if (parsed == null || parsed.latestVersionCode <= 0) {
-                    Log.w(TAG, "Invalid version JSON payload from $url")
+                    Log.w(TAG, "Invalid version JSON payload from $cacheBustedUrl")
                     return null
                 }
                 parsed
@@ -154,6 +156,26 @@ object AppUpdateChecker {
         } catch (e: Exception) {
             Log.w(TAG, "Failed fetching $url: ${e.message}")
             null
+        }
+    }
+
+    suspend fun fetchRemoteApkSizeBytes(rawApkUrl: String): Long = withContext(Dispatchers.IO) {
+        val apkUrl = rawApkUrl.trim()
+        if (!apkUrl.startsWith("https://", ignoreCase = true)) {
+            return@withContext -1L
+        }
+        return@withContext try {
+            val request = Request.Builder()
+                .url(apkUrl)
+                .head()
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .build()
+            downloadClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) -1L else response.header("Content-Length")?.toLongOrNull() ?: -1L
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Could not fetch APK size: ${e.message}")
+            -1L
         }
     }
 

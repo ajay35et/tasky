@@ -49,6 +49,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.preference.SettingsDataStore
 import com.example.data.repository.TaskRepository
 import com.example.data.update.AppUpdateNotificationHelper
+import com.example.data.update.GitHubReleaseVersion
 import com.example.ui.TaskFlowNavHost
 import com.example.ui.TaskViewModel
 import com.example.ui.TaskViewModelFactory
@@ -92,6 +93,8 @@ class MainActivity : ComponentActivity() {
     private var permissionDialogDismissedThisSession by mutableStateOf(false)
     private var notificationPromptAttempted by mutableStateOf(false)
     private var openedFromUpdateNotification by mutableStateOf(false)
+    private var pendingNotificationRelease by mutableStateOf<Pair<GitHubReleaseVersion, Boolean>?>(null)
+    private var isFirstResume = true
 
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -128,6 +131,7 @@ class MainActivity : ComponentActivity() {
             AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_CHECK,
             false
         ) == true
+        pendingNotificationRelease = AppUpdateNotificationHelper.extractReleaseFromIntent(intent)
 
         viewModel.syncUpdateSchedule()
         refreshPermissionStates()
@@ -138,23 +142,34 @@ class MainActivity : ComponentActivity() {
             val updateUiState by viewModel.updateUiState.collectAsState()
 
             LaunchedEffect(Unit) {
-                viewModel.checkForUpdates(
-                    isManual = openedFromUpdateNotification,
-                    force = true
-                )
-                if (openedFromUpdateNotification) {
+                val notifRelease = pendingNotificationRelease
+                if (notifRelease != null) {
+                    viewModel.showUpdateFromNotification(notifRelease.first, notifRelease.second)
+                    pendingNotificationRelease = null
+                }
+                val fromNotif = openedFromUpdateNotification
+                if (fromNotif) {
                     openedFromUpdateNotification = false
                 }
+                viewModel.checkForUpdates(
+                    isManual = fromNotif,
+                    force = true
+                )
             }
 
-            LaunchedEffect(openedFromUpdateNotification) {
+            LaunchedEffect(openedFromUpdateNotification, pendingNotificationRelease) {
+                val notifRelease = pendingNotificationRelease
+                if (notifRelease != null) {
+                    viewModel.showUpdateFromNotification(notifRelease.first, notifRelease.second)
+                    pendingNotificationRelease = null
+                }
                 if (openedFromUpdateNotification) {
+                    openedFromUpdateNotification = false
                     if (viewModel.availableUpdate.value != null) {
                         viewModel.reopenUpdateDialog()
                     } else {
                         viewModel.checkForUpdates(isManual = true, force = true)
                     }
-                    openedFromUpdateNotification = false
                 }
             }
 
@@ -202,6 +217,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val extracted = AppUpdateNotificationHelper.extractReleaseFromIntent(intent)
+        if (extracted != null) {
+            pendingNotificationRelease = extracted
+        }
         if (intent.getBooleanExtra(AppUpdateNotificationHelper.EXTRA_OPEN_UPDATE_CHECK, false)) {
             openedFromUpdateNotification = true
         }
@@ -210,6 +229,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionStates()
+        if (isFirstResume) {
+            isFirstResume = false
+        } else if (::viewModel.isInitialized) {
+            // Re-check when returning to foreground (throttled to ~10 minutes inside ViewModel)
+            viewModel.checkForUpdates(isManual = false, force = false)
+        }
     }
 
     private fun refreshPermissionStates() {
