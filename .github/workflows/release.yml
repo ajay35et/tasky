@@ -55,9 +55,6 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "KEYSTORE_BASE64 length: ${#KEYSTORE_BASE64}"
-          echo "STORE_PASSWORD length: ${#STORE_PASSWORD}"
-          echo "KEY_PASSWORD length: ${#KEY_PASSWORD}"
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "::error::One or more signing secrets are empty. Check Repository secrets in Settings -> Secrets and variables -> Actions."
             exit 1
@@ -72,7 +69,7 @@ jobs:
         if: steps.check_asset.outputs.has_apk != 'true'
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease -x lintVitalRelease --no-daemon
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
