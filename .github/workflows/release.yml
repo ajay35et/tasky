@@ -2,7 +2,7 @@ name: Build & Publish Release APK
 
 on:
   release:
-    types: [created, published]
+    types: [published]
 
 permissions:
   contents: write
@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build-apk:
-    if: (github.event.action == 'created' && github.event.release.draft == true) || (github.event.action == 'published' && github.event.release.draft == false)
+    if: github.event.release.draft == false
     runs-on: ubuntu-latest
 
     steps:
@@ -38,7 +38,7 @@ jobs:
         if: steps.check_asset.outputs.has_apk != 'true'
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.draft && github.event.release.target_commitish || github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
 
       - name: Set up JDK 17
@@ -69,7 +69,7 @@ jobs:
         if: steps.check_asset.outputs.has_apk != 'true'
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease -Djava.awt.headless=true --no-daemon
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -78,7 +78,7 @@ jobs:
         if: always()
         run: rm -f app/tasky-release.jks
 
-      - name: Attach signed APK to GitHub Release (Draft or Published)
+      - name: Attach signed APK to GitHub Release
         if: steps.check_asset.outputs.has_apk != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -101,7 +101,7 @@ jobs:
 
   update-version-manifest:
     needs: build-apk
-    if: github.event.action == 'published' && github.event.release.draft == false
+    if: github.event.release.draft == false
     runs-on: ubuntu-latest
 
     steps:
@@ -111,7 +111,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
 
-      - name: Update version.json
+      - name: Update version.json or version_beta.json
         env:
           TAG_NAME: ${{ github.event.release.tag_name }}
           IS_PRERELEASE: ${{ github.event.release.prerelease }}
@@ -150,7 +150,7 @@ jobs:
           version_code = int(code_match.group(1)) if code_match else 1
           version_name = name_match.group(1) if name_match else (tag_name.lstrip("vV") or "1.0")
 
-          target_file = "version.json"
+          target_file = "version_beta.json" if is_prerelease else "version.json"
 
           payload = {
               "latestVersionCode": version_code,
