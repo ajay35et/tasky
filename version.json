@@ -1,8 +1,8 @@
 {
-  "latestVersionCode": 130,
-  "latestVersionName": "1.1.3",
-  "apkUrl": "https://github.com/ajay35et/tasky/releases/download/v1.1.3/app-release.apk",
-  "changelog": "• Release v1.1.3",
+  "latestVersionCode": 132,
+  "latestVersionName": "1.1.4",
+  "apkUrl": "https://github.com/ajay35et/tasky/releases/download/v1.1.4/app-release.apk",
+  "changelog": "• Release v1.1.4",
   "forceUpdate": false,
   "isPrerelease": false
 }
