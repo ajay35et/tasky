@@ -4,8 +4,8 @@ import com.squareup.moshi.JsonClass
 
 object AppUpdateConfig {
     // Configure your GitHub repository details here:
-    const val GITHUB_USER = "<GITHUB_USER>"
-    const val REPO_NAME = "<REPO_NAME>"
+    const val GITHUB_USER = "ajay35et"
+    const val REPO_NAME = "tasky"
 
     val isConfigured: Boolean
         get() = GITHUB_USER.isNotBlank() &&
