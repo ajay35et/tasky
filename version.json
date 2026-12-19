@@ -1,8 +1,8 @@
 {
   "latestVersionCode": 1,
   "latestVersionName": "1.0",
-  "apkUrl": "https://github.com/<GITHUB_USER>/<REPO_NAME>/releases/download/v1.0/app-release.apk",
-  "changelog": "• Initial stable release of Tasky",
+  "apkUrl": "https://github.com/ajay35et/tasky/releases/download/v1.1/app-release.apk",
+  "changelog": "• Release v1.1",
   "forceUpdate": false,
   "isPrerelease": false
 }
