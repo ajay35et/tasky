@@ -1,147 +1,178 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+name: Build & Publish Release APK
 
-plugins {
-  alias(libs.plugins.android.application)
-  alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
-}
+on:
+  release:
+    types: [created, published]
 
-android {
-  namespace = "com.example"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+permissions:
+  contents: write
 
-  defaultConfig {
-    applicationId = "com.aistudio.taskflowpro.fvwqx"
-    minSdk = 24
-    targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+concurrency:
+  group: release-${{ github.event.release.id }}
+  cancel-in-progress: false
 
-    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-  }
+jobs:
+  build-apk:
+    if: (github.event.action == 'created' && github.event.release.draft == true) || (github.event.action == 'published' && github.event.release.draft == false)
+    runs-on: ubuntu-latest
 
-  signingConfigs {
-    create("release") {
-      val releaseKeystore = file("tasky-release.jks")
-      if (releaseKeystore.exists()) {
-        storeFile = releaseKeystore
-        storePassword = System.getenv("STORE_PASSWORD")
-        keyAlias = "tasky"
-        keyPassword = System.getenv("KEY_PASSWORD")
-      } else {
-        storeFile = file("${rootDir}/debug.keystore")
-        storePassword = "android"
-        keyAlias = "androiddebugkey"
-        keyPassword = "android"
-      }
-    }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
-    }
-  }
+    steps:
+      - name: Check if APK asset is already attached
+        id: check_asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          HAS_APK=$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/releases/$RELEASE_ID/assets" | python3 -c '
+          import json, sys
+          assets = json.load(sys.stdin)
+          print("true" if any(a.get("name") == "app-release.apk" for a in assets) else "false")
+          ')
+          echo "has_apk=$HAS_APK" >> "$GITHUB_OUTPUT"
 
-  buildTypes {
-    getByName("release") {
-      isCrunchPngs = false
-      isMinifyEnabled = false
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("release")
-    }
-    getByName("debug") { signingConfig = signingConfigs.getByName("debugConfig") }
-  }
-  compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_11
-    targetCompatibility = JavaVersion.VERSION_11
-  }
-  buildFeatures {
-    compose = true
-    buildConfig = true
-  }
-  lint {
-    abortOnError = false
-    checkReleaseBuilds = false
-  }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
-}
+      - name: Checkout repository
+        if: steps.check_asset.outputs.has_apk != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.draft && github.event.release.target_commitish || github.event.release.tag_name }}
+          fetch-depth: 0
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-}
+      - name: Set up JDK 17
+        if: steps.check_asset.outputs.has_apk != 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+      - name: Decode Keystore from Secret
+        if: steps.check_asset.outputs.has_apk != 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::One or more signing secrets are empty. Check Repository secrets in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > app/tasky-release.jks
 
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
-dependencies {
-  implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
-  // implementation(libs.accompanist.permissions)
-  implementation(libs.androidx.activity.compose)
-  implementation("androidx.fragment:fragment-ktx:1.8.6")
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
-  implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
-  implementation(libs.androidx.compose.material3)
-  implementation(libs.androidx.compose.ui)
-  implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
-  implementation(libs.androidx.core.ktx)
-  implementation(libs.androidx.datastore.preferences)
-  implementation(libs.androidx.lifecycle.runtime.compose)
-  implementation(libs.androidx.lifecycle.runtime.ktx)
-  implementation(libs.androidx.lifecycle.viewmodel.compose)
-  implementation(libs.androidx.navigation.compose)
-  implementation(libs.androidx.room.ktx)
-  implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+      - name: Setup Gradle
+        if: steps.check_asset.outputs.has_apk != 'true'
+        uses: gradle/actions/setup-gradle@v4
 
-  // Firebase Auth with Google Sign-In requires all of the following to be uncommented together.
-  // If you are using Firebase Auth with other providers (e.g. Email/Password), you may only need
-  // firebase-auth.
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.kotlinx.coroutines.android)
-  implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
-  // implementation(libs.play.services.location)
-  implementation(libs.retrofit)
-  testImplementation(libs.androidx.compose.ui.test.junit4)
-  testImplementation(libs.androidx.core)
-  testImplementation(libs.androidx.junit)
-  testImplementation(libs.junit)
-  testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation(libs.robolectric)
-  testImplementation(libs.roborazzi)
-  testImplementation(libs.roborazzi.compose)
-  testImplementation(libs.roborazzi.junit.rule)
-  androidTestImplementation(platform(libs.androidx.compose.bom))
-  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-  androidTestImplementation(libs.androidx.espresso.core)
-  androidTestImplementation(libs.androidx.junit)
-  androidTestImplementation(libs.androidx.runner)
-  debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
-  "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
-}
+      - name: Build Signed Release APK
+        if: steps.check_asset.outputs.has_apk != 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease -x lintVitalRelease --no-daemon
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f app/tasky-release.jks
+
+      - name: Attach signed APK to GitHub Release (Draft or Published)
+        if: steps.check_asset.outputs.has_apk != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Signed APK not found at $APK_PATH"
+            exit 1
+          fi
+
+          curl -fsSL \
+            -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            --data-binary @"$APK_PATH" \
+            "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=app-release.apk" > /dev/null
+
+  update-version-manifest:
+    needs: build-apk
+    if: github.event.action == 'published' && github.event.release.draft == false
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Update version.json or version_beta.json
+        env:
+          TAG_NAME: ${{ github.event.release.tag_name }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch origin tag "$TAG_NAME" --no-tags || true
+
+          TARGET_JSON=$(python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          tag_name = os.environ["TAG_NAME"].strip()
+          is_prerelease = os.environ.get("IS_PRERELEASE", "false").lower() == "true"
+          release_body = (os.environ.get("RELEASE_BODY") or "").strip()
+          force_update = "[force]" in release_body.lower()
+          repo = os.environ["REPO"]
+          changelog = release_body or f"• Release {tag_name}"
+
+          try:
+              gradle_text = subprocess.check_output(
+                  ["git", "show", f"{tag_name}:app/build.gradle.kts"],
+                  stderr=subprocess.DEVNULL,
+                  text=True,
+              )
+          except Exception:
+              with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
+                  gradle_text = f.read()
+
+          code_match = re.search(r"versionCode\s*=\s*(\d+)", gradle_text)
+          name_match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+
+          version_code = int(code_match.group(1)) if code_match else 1
+          version_name = name_match.group(1) if name_match else (tag_name.lstrip("vV") or "1.0")
+
+          target_file = "version_beta.json" if is_prerelease else "version.json"
+
+          payload = {
+              "latestVersionCode": version_code,
+              "latestVersionName": version_name,
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag_name}/app-release.apk",
+              "changelog": changelog,
+              "forceUpdate": force_update,
+              "isPrerelease": is_prerelease,
+          }
+
+          with open(target_file, "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+
+          print(target_file)
+          PY
+          )
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$TARGET_JSON"
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update ${TARGET_JSON} for ${TAG_NAME} [skip ci]"
+            git push origin "$DEFAULT_BRANCH"
+          fi
