@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import com.example.data.model.Task
 import com.example.data.preference.SnoozeStorage
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ScheduleResult {
     SCHEDULED,
@@ -23,6 +25,88 @@ class TaskAlarmScheduler(private val context: Context) {
         private const val ALARM_REQUEST_BASE = 100_000
         const val ACTION_CLOSE_OVERLAY = "com.example.action.CLOSE_OVERLAY"
         const val EXTRA_CLOSE_ALL = "CLOSE_ALL"
+
+        private const val ANSWERED_PREFS = "tasky_answered_prefs"
+        private const val KEY_PREFIX = "answered_"
+        const val ANSWERED_GUARD_WINDOW_MS = 15_000L
+        private val answeredMemoryMap = ConcurrentHashMap<Int, Long>()
+
+        fun markTaskAnswered(context: Context, taskId: Int, timestamp: Long = System.currentTimeMillis()) {
+            if (taskId <= 0) return
+            answeredMemoryMap[taskId] = timestamp
+            try {
+                context.applicationContext
+                    .getSharedPreferences(ANSWERED_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong("$KEY_PREFIX$taskId", timestamp)
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun clearTaskAnswered(context: Context, taskId: Int) {
+            if (taskId <= 0) return
+            answeredMemoryMap.remove(taskId)
+            try {
+                context.applicationContext
+                    .getSharedPreferences(ANSWERED_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove("$KEY_PREFIX$taskId")
+                    .apply()
+            } catch (_: Exception) {
+            }
+        }
+
+        fun wasRecentlyAnswered(
+            context: Context,
+            taskId: Int,
+            windowMs: Long = ANSWERED_GUARD_WINDOW_MS,
+            now: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (taskId <= 0) return false
+            val memTs = answeredMemoryMap[taskId] ?: 0L
+            val ts = if (memTs > 0L) {
+                memTs
+            } else {
+                try {
+                    context.applicationContext
+                        .getSharedPreferences(ANSWERED_PREFS, Context.MODE_PRIVATE)
+                        .getLong("$KEY_PREFIX$taskId", 0L)
+                } catch (_: Exception) {
+                    0L
+                }
+            }
+            if (ts <= 0L) return false
+            val age = now - ts
+            return if (age in 0L..windowMs) {
+                true
+            } else {
+                if (age > windowMs) {
+                    clearTaskAnswered(context, taskId)
+                }
+                false
+            }
+        }
+
+        fun cancelTaskNotification(context: Context, taskId: Int) {
+            if (taskId <= 0) return
+            try {
+                NotificationManagerCompat.from(context).cancel(taskId)
+            } catch (_: Exception) {
+            }
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(taskId)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    for (sbn in nm.activeNotifications) {
+                        if (sbn.id == taskId) {
+                            nm.cancel(sbn.tag, sbn.id)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -31,11 +115,15 @@ class TaskAlarmScheduler(private val context: Context) {
         // Clear any prior alarm, snooze, notification, and open overlay for this task before scheduling
         cancelAlarm(task)
 
-        if (task.isCompleted || task.isArchived || task.reminderOffsetMinutes < 0) {
+        if (task.isStatic || task.isCompleted || task.isArchived || task.reminderOffsetMinutes < 0) {
             Log.d(
                 TAG,
-                "Skipping alarm for task ${task.id} (${task.title}): completed=${task.isCompleted}, archived=${task.isArchived}, offset=${task.reminderOffsetMinutes}"
+                "Skipping alarm for task ${task.id} (${task.title}): static=${task.isStatic}, completed=${task.isCompleted}, archived=${task.isArchived}, offset=${task.reminderOffsetMinutes}"
             )
+            return ScheduleResult.SKIPPED
+        }
+        if (!com.example.data.preference.AppActiveStorage.isActive(context)) {
+            Log.d(TAG, "Skipping alarm for task ${task.id}: Tasky is inactive")
             return ScheduleResult.SKIPPED
         }
 
@@ -85,7 +173,7 @@ class TaskAlarmScheduler(private val context: Context) {
     fun scheduleSnoozeAlarm(task: Task, snoozeTimeMillis: Long): Boolean {
         cancelAlarmOnlyAndNotifications(task.id)
 
-        if (task.isCompleted || task.isArchived) {
+        if (task.isStatic || task.isCompleted || task.isArchived || !com.example.data.preference.AppActiveStorage.isActive(context)) {
             SnoozeStorage.clearSnooze(context, task.id)
             SnoozeStorage.clearAttemptCount(context, task.id)
             return false
@@ -212,11 +300,7 @@ class TaskAlarmScheduler(private val context: Context) {
             }
         }
 
-        try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(taskId)
-        } catch (_: Exception) {
-        }
+        cancelTaskNotification(context, taskId)
 
         try {
             val closeIntent = Intent(ACTION_CLOSE_OVERLAY).apply {

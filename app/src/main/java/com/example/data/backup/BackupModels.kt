@@ -28,6 +28,7 @@ data class BackupTask(
     val categoryName: String = "Personal",
     val isCompleted: Boolean = false,
     val isArchived: Boolean = false,
+    val isStatic: Boolean = false,
     val colorHex: String = "#4CAF50",
     val repeatRule: String = "NONE",
     val repeatInterval: Int = 1,

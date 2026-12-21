@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.*
@@ -29,9 +30,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import com.example.data.model.Task
 import com.example.receiver.TaskAlarmScheduler
 import com.example.ui.TaskViewModel
@@ -67,6 +72,9 @@ fun TasksScreen(
     val selectedCategory by viewModel.selectedCategory.collectAsState()
 
     var longPressedTask by remember { mutableStateOf<Task?>(null) }
+
+    val regularTasks = remember(tasks) { tasks.filter { !it.isStatic } }
+    val staticTasks = remember(tasks) { tasks.filter { it.isStatic }.sortedByDescending { it.createdDate } }
 
     Box(
         modifier = Modifier
@@ -123,8 +131,9 @@ fun TasksScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Filter pills
+            // Filter pills (Static chip with pin icon MUST be first!)
             val filters = listOf(
+                "STATIC" to "Static",
                 "ALL" to "All",
                 "TODAY" to "Today",
                 "WEEK" to "This week",
@@ -142,10 +151,16 @@ fun TasksScreen(
                     val isSelected = selectedFilter == key
                     TaskyChip(
                         label = label,
-                        containerColor = if (isSelected) accentColor else taskyColors.card,
-                        contentColor = if (isSelected) onAccent else taskyColors.ink,
+                        leadingIcon = if (key == "STATIC") Icons.Rounded.PushPin else null,
+                        containerColor = if (isSelected) {
+                            if (key == "STATIC") Color(0xFF607D8B) else accentColor
+                        } else {
+                            taskyColors.card
+                        },
+                        contentColor = if (isSelected) Color.White else taskyColors.ink,
                         borderColor = if (isSelected) Color.Transparent else taskyColors.divider,
-                        onClick = { viewModel.selectedFilter.value = key }
+                        onClick = { viewModel.selectedFilter.value = key },
+                        modifier = Modifier.testTag("filter_chip_${key.lowercase()}")
                     )
                 }
             }
@@ -173,14 +188,26 @@ fun TasksScreen(
                 categories.forEach { cat ->
                     val isSelected = selectedCategory == cat.name
                     val pastel = pastelColorForCategory(cat.name)
+                    val isStaticCat = cat.name.equals("Static", ignoreCase = true)
                     TaskyChip(
                         label = cat.name,
+                        leadingIcon = if (isStaticCat) Icons.Rounded.PushPin else null,
                         containerColor = if (isSelected) pastel else taskyColors.card,
                         contentColor = if (isSelected) PastelInk else taskyColors.ink,
                         borderColor = if (isSelected) PastelInk.copy(alpha = 0.2f) else taskyColors.divider,
-                        showDot = true,
+                        showDot = !isStaticCat,
                         dotColor = if (isSelected) PastelInk else pastel,
-                        onClick = { viewModel.selectedCategory.value = cat.name }
+                        onClick = {
+                            if (isStaticCat) {
+                                viewModel.selectedCategory.value = cat.name
+                                viewModel.selectedFilter.value = "STATIC"
+                            } else {
+                                viewModel.selectedCategory.value = cat.name
+                                if (selectedFilter == "STATIC") {
+                                    viewModel.selectedFilter.value = "ALL"
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -210,19 +237,23 @@ fun TasksScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.TaskAlt,
+                                    imageVector = if (selectedFilter == "STATIC") Icons.Rounded.PushPin else Icons.Rounded.TaskAlt,
                                     contentDescription = "No matching tasks",
-                                    tint = accentColor,
+                                    tint = if (selectedFilter == "STATIC") Color(0xFF607D8B) else accentColor,
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
                             Text(
-                                text = "No matching tasks",
+                                text = if (selectedFilter == "STATIC") "No static tasks yet" else "No matching tasks",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = taskyColors.ink
                             )
                             Text(
-                                text = "Try clearing filters or add a new task with +.",
+                                text = if (selectedFilter == "STATIC") {
+                                    "Pick the \"Static\" category when creating a task to pin it here forever."
+                                } else {
+                                    "Try clearing filters or add a new task with +."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = taskyColors.muted
                             )
@@ -235,19 +266,34 @@ fun TasksScreen(
                     contentPadding = PaddingValues(bottom = 148.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    itemsIndexed(tasks, key = { _, t -> t.id }) { idx, task ->
-                        TaskyStaggeredReveal(index = idx) {
-                            TaskDashboardItem(
-                                task = task,
-                                accentColor = accentColor,
-                                timeFormat24h = timeFormat24h,
-                                onCheckedChange = { viewModel.toggleTaskCompletion(task) },
-                                onClick = { onNavigateToTaskDetails(task.id) },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    longPressedTask = task
-                                }
-                            )
+                    if (selectedFilter == "STATIC") {
+                        itemsIndexed(staticTasks, key = { _, t -> "static_${t.id}" }) { idx, task ->
+                            TaskyStaggeredReveal(index = idx) {
+                                StaticTaskCard(
+                                    task = task,
+                                    onClick = { onNavigateToTaskDetails(task.id) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        longPressedTask = task
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(regularTasks, key = { _, t -> "task_${t.id}" }) { idx, task ->
+                            TaskyStaggeredReveal(index = idx) {
+                                TaskDashboardItem(
+                                    task = task,
+                                    accentColor = accentColor,
+                                    timeFormat24h = timeFormat24h,
+                                    onCheckedChange = { viewModel.toggleTaskCompletion(task) },
+                                    onClick = { onNavigateToTaskDetails(task.id) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        longPressedTask = task
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -288,6 +334,72 @@ fun TasksScreen(
                 longPressedTask = null
             }
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun StaticTaskCard(
+    task: Task,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
+) {
+    val taskyColors = LocalTaskyColors.current
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .clip(shape)
+            .background(taskyColors.card, shape)
+            .border(1.dp, Color(0xFF607D8B).copy(alpha = if (taskyColors.isDark) 0.35f else 0.22f), shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .testTag("static_task_card_${task.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CategoryPastelIcon(
+            categoryName = "Static",
+            size = 42.dp,
+            cornerRadius = 14.dp,
+            backgroundColor = if (taskyColors.isDark) Color(0xFF607D8B).copy(alpha = 0.25f) else PastelStatic
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = task.title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = taskyColors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val subtitle = if (task.description.isNotBlank()) {
+                task.description
+            } else {
+                "Static"
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = taskyColors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -338,7 +450,11 @@ fun TaskQuickActionsDialog(
                         if (confirmingDelete) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "This removes \"${task.title}\" and cancels its reminder.",
+                                text = if (task.isStatic) {
+                                    "This removes \"${task.title}\" permanently."
+                                } else {
+                                    "This removes \"${task.title}\" and cancels its reminder."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = taskyColors.muted
                             )

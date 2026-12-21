@@ -61,6 +61,9 @@ fun TaskFlowNavHost(
                 onNavigateToTasks = { navController.navigate("tasks") { launchSingleTop = true } },
                 onNavigateToSettings = { navController.navigate("settings") { launchSingleTop = true } },
                 onNavigateToCreateTask = { navController.navigate("add_edit_task") },
+                onNavigateToCreateTaskWithDate = { dateMillis ->
+                    navController.navigate("add_edit_task?initialDate=$dateMillis")
+                },
                 onNavigateToTaskDetails = { id -> navController.navigate("task_details/$id") }
             )
         }
@@ -78,9 +81,14 @@ fun TaskFlowNavHost(
         }
 
         composable(
-            route = "add_edit_task?taskId={taskId}",
+            route = "add_edit_task?taskId={taskId}&initialDate={initialDate}",
             arguments = listOf(
                 navArgument("taskId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("initialDate") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -89,9 +97,11 @@ fun TaskFlowNavHost(
         ) { backStackEntry ->
             val taskIdStr = backStackEntry.arguments?.getString("taskId")
             val taskId = taskIdStr?.toIntOrNull()
+            val initialDateMillis = backStackEntry.arguments?.getString("initialDate")?.toLongOrNull()
             AddEditTaskScreen(
                 viewModel = viewModel,
                 taskId = taskId,
+                initialDateMillis = initialDateMillis,
                 onNavigateBack = { navController.popBackStack() }
             )
         }

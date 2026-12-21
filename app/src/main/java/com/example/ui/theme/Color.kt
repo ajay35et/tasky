@@ -92,8 +92,11 @@ val CardElevated = TaskyCardSubtleDark
 val CardSubtle = TaskyCardSubtleDark
 val BrandCream = PastelYellow
 
+val PastelStatic = Color(0xFFDCE4EE)
+
 fun pastelColorForCategory(categoryName: String): Color {
     return when (categoryName.trim().lowercase()) {
+        "static" -> PastelStatic
         "work", "meetings", "meeting", "business", "office" -> PastelBlue
         "personal", "home", "family", "errands", "chore" -> PastelPink
         "health", "fitness", "wellness", "gym", "workout", "medical" -> PastelGreen

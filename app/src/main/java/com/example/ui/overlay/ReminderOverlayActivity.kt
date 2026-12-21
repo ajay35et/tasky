@@ -95,7 +95,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
 import com.example.receiver.TaskAlarmReceiver
@@ -168,7 +170,7 @@ class ReminderOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (MuteStorage.isMuted(this)) {
+        if (!AppActiveStorage.isActive(this) || MuteStorage.isMuted(this)) {
             finish()
             return
         }
@@ -203,9 +205,15 @@ class ReminderOverlayActivity : ComponentActivity() {
                         reminder = activeReminder,
                         queuedExtraCount = queuedExtraCount,
                         onComplete = { payload ->
+                            NotificationManagerCompat.from(this).cancel(payload.taskId)
+                            TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
+                            TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
                             sendReceiverAction(TaskAlarmReceiver.ACTION_COMPLETE, payload.taskId)
                         },
                         onSnooze = { payload ->
+                            NotificationManagerCompat.from(this).cancel(payload.taskId)
+                            TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
+                            TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
                             sendReceiverAction(
                                 action = TaskAlarmReceiver.ACTION_SNOOZE,
                                 taskId = payload.taskId,
@@ -213,13 +221,16 @@ class ReminderOverlayActivity : ComponentActivity() {
                             )
                         },
                         onIgnore = { payload ->
+                            NotificationManagerCompat.from(this).cancel(payload.taskId)
+                            TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
+                            TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
                             sendReceiverAction(TaskAlarmReceiver.ACTION_IGNORE, payload.taskId)
                         },
                         onExpiredEndTime = { payload ->
                             SnoozeStorage.clearSnooze(this, payload.taskId)
                             SnoozeStorage.clearAttemptCount(this, payload.taskId)
-                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                            nm.cancel(payload.taskId)
+                            TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
+                            TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
                             reminderQueue.removeAll { it.taskId == payload.taskId }
                             if (reminderQueue.isEmpty()) {
                                 finish()
@@ -253,7 +264,7 @@ class ReminderOverlayActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (MuteStorage.isMuted(this)) {
+        if (!AppActiveStorage.isActive(this) || MuteStorage.isMuted(this)) {
             reminderQueue.clear()
             finish()
             return

@@ -16,18 +16,17 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.data.local.AppDatabase
-import com.example.data.local.TaskDao
 import com.example.data.model.ReminderHistory
-import com.example.data.model.Task
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
+import com.example.data.recurrence.RecurrenceHelper
 import com.example.ui.components.renderCategoryIconBitmap
 import com.example.ui.overlay.ReminderOverlayActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.util.Calendar
 
 class TaskAlarmReceiver : BroadcastReceiver() {
 
@@ -47,6 +46,10 @@ class TaskAlarmReceiver : BroadcastReceiver() {
         val taskId = intent.getIntExtra("TASK_ID", -1)
 
         Log.d(TAG, "onReceive action=$action, taskId=$taskId")
+        if (!AppActiveStorage.isActive(context)) {
+            Log.d(TAG, "Tasky is inactive/shut down; ignoring alarm receiver action=$action taskId=$taskId")
+            return
+        }
         if (taskId == -1) return
 
         when (action) {
@@ -89,28 +92,138 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                     return
                 }
 
-                val attemptCount = SnoozeStorage.recordAttemptOnFire(context, taskId, isSnooze)
-                Log.d(
-                    TAG,
-                    "Firing reminder for taskId=$taskId title='$title' category='$category' endTime=$endTime isSnooze=$isSnooze attemptCount=$attemptCount"
-                )
-                showNotificationAndOverlay(
+                // Race guard: do not re-post if the user already answered this task moments ago.
+                if (TaskAlarmScheduler.wasRecentlyAnswered(context, taskId, now = now)) {
+                    Log.d(TAG, "Suppressing late alarm for recently-answered taskId=$taskId")
+                    TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+                    return
+                }
+
+                fireIfStillValid(
                     context = context,
                     taskId = taskId,
-                    title = title,
+                    fallbackTitle = title,
                     category = category,
                     vibrate = vibrate,
                     sound = sound,
                     hasTime = hasTime,
                     startTime = startTime,
                     endTime = endTime,
-                    attemptCount = attemptCount
+                    isSnooze = isSnooze
                 )
             }
         }
     }
 
+    private fun fireIfStillValid(
+        context: Context,
+        taskId: Int,
+        fallbackTitle: String,
+        category: String,
+        vibrate: Boolean,
+        sound: String,
+        hasTime: Boolean,
+        startTime: Long,
+        endTime: Long,
+        isSnooze: Boolean
+    ) {
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = try {
+            powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Tasky:AlarmWakeLock")?.apply {
+                acquire(5000L)
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        val pendingResult = goAsync()
+        receiverScope.launch {
+            try {
+                val now = System.currentTimeMillis()
+                if (TaskAlarmScheduler.wasRecentlyAnswered(context, taskId, now = now)) {
+                    Log.d(TAG, "Race guard suppressed alarm for taskId=$taskId")
+                    TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+                    return@launch
+                }
+
+                val db = AppDatabase.getDatabase(context, this)
+                val taskDao = db.taskDao()
+                val task = taskDao.getTaskById(taskId)
+                if (task == null || task.isCompleted || task.isArchived || task.isStatic) {
+                    Log.d(TAG, "Skipping alarm for missing/completed/archived/static taskId=$taskId")
+                    TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+                    return@launch
+                }
+
+                // If task was already rescheduled into the future (e.g. repeating task advanced or postponed), skip.
+                if (!isSnooze && task.reminderOffsetMinutes >= 0) {
+                    val base = RecurrenceHelper.baseEventTime(task)
+                    val scheduledTrigger = base - (task.reminderOffsetMinutes * 60_000L)
+                    if (scheduledTrigger > now + 60_000L) {
+                        Log.d(
+                            TAG,
+                            "Skipping stale alarm for rescheduled taskId=$taskId (nextTrigger=$scheduledTrigger, now=$now)"
+                        )
+                        TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+                        return@launch
+                    }
+                }
+
+                val effectiveTitle = task.title.ifBlank { fallbackTitle }
+                val effectiveCategory = task.categoryName.ifBlank { category }
+                val effectiveEndTime = if (task.endTime > 0L) task.endTime else endTime
+                val effectiveStartTime = if (task.hasTime && task.startTime > 0L) task.startTime else startTime
+                val attemptCount = SnoozeStorage.recordAttemptOnFire(context, taskId, isSnooze)
+
+                Log.d(
+                    TAG,
+                    "Firing reminder for taskId=$taskId title='$effectiveTitle' category='$effectiveCategory' endTime=$effectiveEndTime isSnooze=$isSnooze attemptCount=$attemptCount"
+                )
+
+                // Re-check answered flag right before posting to minimize race window.
+                if (TaskAlarmScheduler.wasRecentlyAnswered(context, taskId)) {
+                    TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+                    return@launch
+                }
+
+                showNotificationAndOverlay(
+                    context = context,
+                    taskId = taskId,
+                    title = effectiveTitle,
+                    category = effectiveCategory,
+                    vibrate = vibrate,
+                    sound = sound,
+                    hasTime = hasTime,
+                    startTime = effectiveStartTime,
+                    endTime = effectiveEndTime,
+                    attemptCount = attemptCount
+                )
+
+                val updatedTask = task.copy(lastReminderTime = System.currentTimeMillis())
+                taskDao.updateTask(updatedTask)
+                db.reminderHistoryDao().insertHistory(
+                    ReminderHistory(
+                        taskId = taskId,
+                        taskTitle = effectiveTitle,
+                        actionTaken = "FIRED"
+                    )
+                )
+                notifyWidgetUpdate(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to fire/log alarm for taskId=$taskId", e)
+            } finally {
+                try {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                } catch (_: Exception) {
+                }
+                pendingResult.finish()
+            }
+        }
+    }
+
     private fun handleExpiredAlarm(context: Context, taskId: Int, title: String) {
+        TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+        TaskAlarmScheduler.markTaskAnswered(context, taskId)
         TaskAlarmScheduler(context).cancelAlarmById(taskId)
         notifyWidgetUpdate(context)
 
@@ -118,16 +231,25 @@ class TaskAlarmReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 val db = AppDatabase.getDatabase(context, this)
+                val taskDao = db.taskDao()
+                val task = taskDao.getTaskById(taskId)
                 db.reminderHistoryDao().insertHistory(
                     ReminderHistory(
                         taskId = taskId,
-                        taskTitle = title,
-                        actionTaken = "EXPIRED"
+                        taskTitle = task?.title ?: title,
+                        actionTaken = "MISSED"
                     )
                 )
+                if (task != null && !task.isStatic && RecurrenceHelper.isRepeating(task)) {
+                    val nextTask = RecurrenceHelper.nextOccurrence(task, System.currentTimeMillis())
+                    taskDao.updateTask(nextTask)
+                    TaskAlarmScheduler(context).scheduleAlarm(nextTask)
+                }
+                notifyWidgetUpdate(context)
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to log EXPIRED history for taskId=$taskId", e)
+                Log.e(TAG, "Failed to handle expired alarm for taskId=$taskId", e)
             } finally {
+                TaskAlarmScheduler.cancelTaskNotification(context, taskId)
                 pendingResult.finish()
             }
         }
@@ -172,15 +294,6 @@ class TaskAlarmReceiver : BroadcastReceiver() {
         endTime: Long,
         attemptCount: Int
     ) {
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val wakeLock = try {
-            powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Tasky:AlarmWakeLock")?.apply {
-                acquire(4000L)
-            }
-        } catch (_: Exception) {
-            null
-        }
-
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val now = System.currentTimeMillis()
 
@@ -287,6 +400,17 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val skipIntent = Intent(context, TaskAlarmReceiver::class.java).apply {
+            action = ACTION_IGNORE
+            putExtra("TASK_ID", taskId)
+        }
+        val skipPendingIntent = PendingIntent.getBroadcast(
+            context,
+            taskId * 10 + 3,
+            skipIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val overlayIntent = Intent(context, ReminderOverlayActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -337,6 +461,12 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             )
         }
 
+        notificationBuilder.addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            "Skip",
+            skipPendingIntent
+        )
+
         if (endTime > 0L && endTime > now) {
             notificationBuilder.setTimeoutAfter(endTime - now)
         }
@@ -377,56 +507,20 @@ class TaskAlarmReceiver : BroadcastReceiver() {
         } else {
             Log.d(TAG, "canDrawOverlays=false; relying on fullScreenIntent for taskId=$taskId attemptCount=$attemptCount")
         }
-
-        val pendingResult = goAsync()
-        receiverScope.launch {
-            try {
-                val db = AppDatabase.getDatabase(context, this)
-                val taskDao = db.taskDao()
-                val task = taskDao.getTaskById(taskId)
-                if (task != null) {
-                    val updatedTask = task.copy(lastReminderTime = System.currentTimeMillis())
-                    taskDao.updateTask(updatedTask)
-                    Log.d(TAG, "Updated lastReminderTime for taskId=$taskId to ${updatedTask.lastReminderTime}")
-                }
-
-                db.reminderHistoryDao().insertHistory(
-                    ReminderHistory(
-                        taskId = taskId,
-                        taskTitle = title,
-                        actionTaken = "FIRED"
-                    )
-                )
-                notifyWidgetUpdate(context)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to update DB/history on alarm fire for taskId=$taskId", e)
-            } finally {
-                try {
-                    if (wakeLock?.isHeld == true) wakeLock.release()
-                } catch (_: Exception) {
-                }
-                pendingResult.finish()
-            }
-        }
     }
 
     private fun handleComplete(context: Context, taskId: Int) {
+        TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+        TaskAlarmScheduler.markTaskAnswered(context, taskId)
+
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
                 val db = AppDatabase.getDatabase(context, this)
                 val taskDao = db.taskDao()
                 val task = taskDao.getTaskById(taskId)
+                val scheduler = TaskAlarmScheduler(context)
                 if (task != null) {
-                    val updatedTask = task.copy(
-                        isCompleted = true,
-                        updatedDate = System.currentTimeMillis()
-                    )
-                    taskDao.updateTask(updatedTask)
-
-                    val scheduler = TaskAlarmScheduler(context)
-                    scheduler.cancelAlarm(task)
-
                     db.reminderHistoryDao().insertHistory(
                         ReminderHistory(
                             taskId = taskId,
@@ -435,25 +529,36 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                         )
                     )
 
-                    if (task.repeatRule != "NONE") {
-                        scheduleNextOccurrence(context, taskDao, task)
+                    if (!task.isStatic && RecurrenceHelper.isRepeating(task)) {
+                        val nextTask = RecurrenceHelper.nextOccurrence(task, System.currentTimeMillis())
+                        taskDao.updateTask(nextTask)
+                        scheduler.scheduleAlarm(nextTask)
+                    } else {
+                        val updatedTask = task.copy(
+                            isCompleted = true,
+                            updatedDate = System.currentTimeMillis()
+                        )
+                        taskDao.updateTask(updatedTask)
+                        scheduler.cancelAlarm(updatedTask)
                     }
                 } else {
-                    TaskAlarmScheduler(context).cancelAlarmById(taskId)
+                    scheduler.cancelAlarmById(taskId)
                 }
 
-                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                notificationManager.cancel(taskId)
                 notifyWidgetUpdate(context)
             } catch (e: Exception) {
                 Log.e(TAG, "Error completing taskId=$taskId", e)
             } finally {
+                TaskAlarmScheduler.cancelTaskNotification(context, taskId)
                 pendingResult.finish()
             }
         }
     }
 
     private fun handleSnooze(context: Context, taskId: Int, minutes: Int) {
+        TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+        TaskAlarmScheduler.markTaskAnswered(context, taskId)
+
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
@@ -469,57 +574,63 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                         ReminderHistory(
                             taskId = taskId,
                             taskTitle = task.title,
-                            actionTaken = if (scheduled) "SNOOZED_$minutes" else "EXPIRED"
+                            actionTaken = if (scheduled) "SNOOZED_$minutes" else "MISSED"
                         )
                     )
                     Log.d(TAG, "handleSnooze taskId=$taskId minutes=$minutes scheduled=$scheduled snoozeTime=$snoozeTime")
                 }
 
-                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                notificationManager.cancel(taskId)
                 notifyWidgetUpdate(context)
             } catch (e: Exception) {
                 Log.e(TAG, "Error snoozing taskId=$taskId", e)
             } finally {
+                TaskAlarmScheduler.cancelTaskNotification(context, taskId)
                 pendingResult.finish()
             }
         }
     }
 
     private fun handleIgnore(context: Context, taskId: Int) {
+        TaskAlarmScheduler.cancelTaskNotification(context, taskId)
+        TaskAlarmScheduler.markTaskAnswered(context, taskId)
+
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
                 val db = AppDatabase.getDatabase(context, this)
                 val taskDao = db.taskDao()
                 val task = taskDao.getTaskById(taskId)
+                val scheduler = TaskAlarmScheduler(context)
                 if (task != null) {
-                    val updatedTask = task.copy(
-                        isArchived = true,
-                        updatedDate = System.currentTimeMillis()
-                    )
-                    taskDao.updateTask(updatedTask)
-
-                    val scheduler = TaskAlarmScheduler(context)
-                    scheduler.cancelAlarm(updatedTask)
-
                     db.reminderHistoryDao().insertHistory(
                         ReminderHistory(
                             taskId = taskId,
                             taskTitle = task.title,
-                            actionTaken = "IGNORED"
+                            actionTaken = "SKIPPED"
                         )
                     )
+
+                    if (!task.isStatic && RecurrenceHelper.isRepeating(task)) {
+                        val nextTask = RecurrenceHelper.nextOccurrence(task, System.currentTimeMillis())
+                        taskDao.updateTask(nextTask)
+                        scheduler.scheduleAlarm(nextTask)
+                    } else {
+                        val updatedTask = task.copy(
+                            isArchived = true,
+                            updatedDate = System.currentTimeMillis()
+                        )
+                        taskDao.updateTask(updatedTask)
+                        scheduler.cancelAlarm(updatedTask)
+                    }
                 } else {
-                    TaskAlarmScheduler(context).cancelAlarmById(taskId)
+                    scheduler.cancelAlarmById(taskId)
                 }
 
-                val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                notificationManager.cancel(taskId)
                 notifyWidgetUpdate(context)
             } catch (e: Exception) {
-                Log.e(TAG, "Error ignoring taskId=$taskId", e)
+                Log.e(TAG, "Error ignoring/skipping taskId=$taskId", e)
             } finally {
+                TaskAlarmScheduler.cancelTaskNotification(context, taskId)
                 pendingResult.finish()
             }
         }
@@ -530,66 +641,5 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             action = "com.example.action.UPDATE_WIDGET"
         }
         context.sendBroadcast(widgetIntent)
-    }
-
-    private suspend fun scheduleNextOccurrence(context: Context, taskDao: TaskDao, task: Task) {
-        val calendar = Calendar.getInstance().apply {
-            timeInMillis = task.dueDate
-        }
-        when (task.repeatRule) {
-            "DAILY" -> calendar.add(Calendar.DAY_OF_YEAR, 1)
-            "WEEKDAYS" -> {
-                do {
-                    calendar.add(Calendar.DAY_OF_YEAR, 1)
-                } while (calendar.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY ||
-                    calendar.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
-                )
-            }
-            "WEEKENDS" -> {
-                do {
-                    calendar.add(Calendar.DAY_OF_YEAR, 1)
-                } while (calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SATURDAY &&
-                    calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY
-                )
-            }
-            "WEEKLY" -> calendar.add(Calendar.WEEK_OF_YEAR, 1)
-            "MONTHLY" -> calendar.add(Calendar.MONTH, 1)
-            "YEARLY" -> calendar.add(Calendar.YEAR, 1)
-            "CUSTOM_X_DAYS" -> calendar.add(Calendar.DAY_OF_YEAR, task.repeatInterval)
-        }
-
-        val nextDueDate = calendar.timeInMillis
-        var nextStartTime = task.startTime
-        var nextEndTime = task.endTime
-
-        if (task.hasTime) {
-            val timeCal = Calendar.getInstance().apply {
-                timeInMillis = task.startTime
-            }
-            val hour = timeCal.get(Calendar.HOUR_OF_DAY)
-            val min = timeCal.get(Calendar.MINUTE)
-
-            calendar.set(Calendar.HOUR_OF_DAY, hour)
-            calendar.set(Calendar.MINUTE, min)
-            nextStartTime = calendar.timeInMillis
-
-            val duration = (task.endTime - task.startTime).coerceAtLeast(0L)
-            nextEndTime = if (task.endTime > 0L) nextStartTime + duration else 0L
-        }
-
-        val nextTask = task.copy(
-            id = 0,
-            dueDate = nextDueDate,
-            startTime = nextStartTime,
-            endTime = nextEndTime,
-            isCompleted = false,
-            lastReminderTime = 0L,
-            createdDate = System.currentTimeMillis(),
-            updatedDate = System.currentTimeMillis()
-        )
-
-        val newId = taskDao.insertTask(nextTask)
-        val insertedNextTask = nextTask.copy(id = newId.toInt())
-        TaskAlarmScheduler(context).scheduleAlarm(insertedNextTask)
     }
 }

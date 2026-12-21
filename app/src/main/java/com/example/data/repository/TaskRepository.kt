@@ -17,7 +17,7 @@ class TaskRepository(
     val allTasks: Flow<List<Task>> = taskDao.getAllTasks()
     val activeReminderTasks: Flow<List<Task>> = taskDao.getActiveReminderTasksFlow()
     val allCategories: Flow<List<Category>> = categoryDao.getAllCategories()
-        .map { list -> list.distinctBy { it.name.trim().lowercase() } }
+        .map { list -> com.example.data.model.DefaultCategories.sortCategories(list) }
     val allHistory: Flow<List<ReminderHistory>> = reminderHistoryDao.getAllHistory()
 
     suspend fun getTaskById(id: Int): Task? {
@@ -49,7 +49,27 @@ class TaskRepository(
     }
 
     suspend fun deleteCategory(category: Category) {
+        if (com.example.data.model.DefaultCategories.isReservedCategory(category.name)) return
         categoryDao.deleteCategory(category)
+    }
+
+    suspend fun getPendingAlarms(): List<Task> {
+        return taskDao.getPendingAlarms()
+    }
+
+    suspend fun getAllActiveNonStaticTasks(): List<Task> {
+        return taskDao.getAllActiveNonStaticTasks()
+    }
+
+    suspend fun getAllTasksForBackup(): List<Task> {
+        return taskDao.getAllTasksForBackup()
+    }
+
+    suspend fun ensureStaticCategory() {
+        val existing = categoryDao.getAllCategoryNames().map { it.trim().lowercase() }.toSet()
+        if (com.example.data.model.DefaultCategories.STATIC_CATEGORY_NAME.lowercase() !in existing) {
+            categoryDao.insertCategory(com.example.data.model.DefaultCategories.staticCategory)
+        }
     }
 
     suspend fun getCategoryCount(): Int {

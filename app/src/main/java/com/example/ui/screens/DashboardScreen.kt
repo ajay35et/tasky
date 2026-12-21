@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -33,9 +34,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EventNote
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Today
@@ -80,7 +81,9 @@ import com.example.ui.components.openExactAlarmSettings
 import com.example.ui.components.openFullScreenIntentSettings
 import com.example.ui.components.openNotificationSettings
 import com.example.ui.components.openOverlaySettings
+import com.example.data.recurrence.RecurrenceHelper
 import com.example.ui.theme.*
+import com.example.util.RecurrenceUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -101,12 +104,14 @@ fun DashboardScreen(
     val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val tasks by viewModel.tasks.collectAsState()
+    val history by viewModel.history.collectAsState()
     val nextInfo by viewModel.nextReminderInfo.collectAsState()
     val username by viewModel.username.collectAsState()
     val timeFormat24h by viewModel.timeFormat24h.collectAsState()
     val availableUpdate by viewModel.availableUpdate.collectAsState()
     val availableUpdateIsBeta by viewModel.availableUpdateIsBeta.collectAsState()
     val notificationsMuted by viewModel.notificationsMuted.collectAsState()
+    val appActive by viewModel.appActive.collectAsState()
     val taskyColors = LocalTaskyColors.current
     val accentColor = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
@@ -117,6 +122,8 @@ fun DashboardScreen(
     var longPressedTask by remember { mutableStateOf<Task?>(null) }
     var actionSheetTask by remember { mutableStateOf<Task?>(null) }
     var showReminderHealthSheet by remember { mutableStateOf(false) }
+    var showShutDownDialog by remember { mutableStateOf(false) }
+    var showActivateDialog by remember { mutableStateOf(false) }
 
     var health by remember { mutableStateOf(checkReminderHealth(context)) }
     DisposableEffect(lifecycleOwner) {
@@ -180,54 +187,43 @@ fun DashboardScreen(
         }.timeInMillis
     }
 
-    val todayTasks = remember(tasks, todayStart, todayEnd) {
+    val todayTasks = remember(tasks, todayStart) {
+        val todayCal = Calendar.getInstance().apply { timeInMillis = todayStart }
         tasks.filter {
-            val t = if (it.hasTime) it.startTime else it.dueDate
-            t in todayStart..todayEnd && !it.isArchived
+            !it.isStatic && !it.isArchived && RecurrenceHelper.isStoredOnDay(it, todayCal)
         }.sortedWith(compareBy<Task> { it.isCompleted }.thenBy { if (it.hasTime) it.startTime else it.dueDate })
     }
 
-    val completedToday = remember(todayTasks) { todayTasks.count { it.isCompleted } }
+    val completedRepeatingToday = remember(tasks, history, todayStart, todayEnd) {
+        val repeatingTaskIds = tasks.filter { RecurrenceHelper.isRepeating(it) }.map { it.id }.toSet()
+        history
+            .filter {
+                it.actionTaken == "COMPLETED" &&
+                    it.triggeredTime in todayStart..todayEnd &&
+                    it.taskId in repeatingTaskIds
+            }
+            .map { it.taskId }
+            .toSet()
+            .size
+    }
+
+    val completedOneTimeToday = remember(todayTasks) {
+        todayTasks.count { !RecurrenceHelper.isRepeating(it) && it.isCompleted }
+    }
+    val completedToday = completedOneTimeToday + completedRepeatingToday
     val pendingToday = remember(todayTasks) { todayTasks.count { !it.isCompleted } }
+    val goalTotal = completedToday + pendingToday
 
     val overdueTasks = remember(tasks, nowMillis, todayStart) {
         tasks.filter {
-            !it.isCompleted && !it.isArchived && (
+            !it.isStatic && !it.isCompleted && !it.isArchived && !RecurrenceHelper.isRepeating(it) && (
                 (it.hasTime && it.startTime < nowMillis) ||
                     (!it.hasTime && it.dueDate < todayStart)
                 )
         }.sortedBy { if (it.hasTime) it.startTime else it.dueDate }
     }
 
-    // Calculate real streak from completed tasks' days
-    val streakDays = remember(tasks, todayStart) {
-        val completedDaySet = tasks
-            .filter { it.isCompleted && !it.isArchived }
-            .map { task ->
-                Calendar.getInstance().apply {
-                    timeInMillis = task.updatedDate
-                    set(Calendar.HOUR_OF_DAY, 0)
-                    set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
-            }.toSet()
-        if (completedDaySet.isEmpty()) 0
-        else {
-            var count = 0
-            val cal = Calendar.getInstance().apply { timeInMillis = todayStart }
-            if (!completedDaySet.contains(cal.timeInMillis)) {
-                cal.add(Calendar.DAY_OF_YEAR, -1)
-            }
-            while (completedDaySet.contains(cal.timeInMillis)) {
-                count++
-                cal.add(Calendar.DAY_OF_YEAR, -1)
-            }
-            count
-        }
-    }
-
-    val rawProgress = if (todayTasks.isEmpty()) 0f else completedToday.toFloat() / todayTasks.size.toFloat()
+    val rawProgress = if (goalTotal == 0) 0f else completedToday.toFloat() / goalTotal.toFloat()
     val animatedProgress by animateFloatAsState(
         targetValue = rawProgress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = if (animationsEnabled) 450 else 0, easing = EaseInOutSine),
@@ -305,41 +301,94 @@ fun DashboardScreen(
                     }
 
                     MuteBellButton(
+                        isActive = appActive,
                         isMuted = notificationsMuted,
-                        showOverdueDot = !notificationsMuted && overdueTasks.isNotEmpty(),
+                        showOverdueDot = appActive && !notificationsMuted && overdueTasks.isNotEmpty(),
                         animationsEnabled = animationsEnabled,
                         onToggle = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val nowMuted = viewModel.toggleMute()
-                            coroutineScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                if (nowMuted) {
-                                    val result = snackbarHostState.showSnackbar(
-                                        message = "Reminders muted - no notifications or pop-ups",
-                                        actionLabel = "Unmute",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                    if (result == SnackbarResult.ActionPerformed && viewModel.notificationsMuted.value) {
-                                        viewModel.toggleMute()
+                            if (!appActive) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showActivateDialog = true
+                            } else {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val nowMuted = viewModel.toggleMute()
+                                coroutineScope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    if (nowMuted) {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = "Reminders muted - no notifications or pop-ups",
+                                            actionLabel = "Unmute",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed && viewModel.notificationsMuted.value) {
+                                            viewModel.toggleMute()
+                                            snackbarHostState.showSnackbar(
+                                                message = "Reminders are back on",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                        }
+                                    } else {
                                         snackbarHostState.showSnackbar(
                                             message = "Reminders are back on",
                                             duration = SnackbarDuration.Short
                                         )
                                     }
-                                } else {
-                                    snackbarHostState.showSnackbar(
-                                        message = "Reminders are back on",
-                                        duration = SnackbarDuration.Short
-                                    )
                                 }
+                            }
+                        },
+                        onLongClick = {
+                            if (appActive) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showShutDownDialog = true
                             }
                         }
                     )
                 }
 
-                // Muted status chip under greeting row
+                // Inactive status chip under greeting row
                 AnimatedVisibility(
-                    visible = notificationsMuted,
+                    visible = !appActive,
+                    enter = expandVertically(tween(if (animationsEnabled) 220 else 0)) +
+                        fadeIn(tween(if (animationsEnabled) 220 else 0)),
+                    exit = shrinkVertically(tween(if (animationsEnabled) 180 else 0)) +
+                        fadeOut(tween(if (animationsEnabled) 160 else 0))
+                ) {
+                    val chipBg = if (taskyColors.isDark) Color(0xFF2B2938) else Color(0xFFE7E5F0)
+                    val chipContent = if (taskyColors.isDark) Color(0xFFD2CFE0) else Color(0xFF4A475C)
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .background(chipBg, CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showActivateDialog = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                            .testTag("inactive_banner_chip"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PowerSettingsNew,
+                            contentDescription = null,
+                            tint = chipContent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Tasky is inactive - tap to activate",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = chipContent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Muted status chip under greeting row (only when app is active)
+                AnimatedVisibility(
+                    visible = appActive && notificationsMuted,
                     enter = expandVertically(tween(if (animationsEnabled) 220 else 0)) +
                         fadeIn(tween(if (animationsEnabled) 220 else 0)),
                     exit = shrinkVertically(tween(if (animationsEnabled) 180 else 0)) +
@@ -425,126 +474,73 @@ fun DashboardScreen(
                 }
             }
 
-            // Two stat cards (80dp tall): Daily goal ring & Streak card
+            // Daily goal card (full width)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                TaskyCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(82.dp),
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    onClick = onNavigateToTasks
                 ) {
-                    // Daily goal
-                    TaskyCard(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(82.dp),
-                        cornerRadius = 24.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                        onClick = onNavigateToTasks
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Box(
+                            modifier = Modifier.size(52.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier.size(52.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val trackColor = taskyColors.primaryTint
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val stroke = 5.5.dp.toPx()
-                                    drawArc(
-                                        color = trackColor,
-                                        startAngle = 0f,
-                                        sweepAngle = 360f,
-                                        useCenter = false,
-                                        style = Stroke(width = stroke, cap = StrokeCap.Round)
-                                    )
-                                    drawArc(
-                                        color = accentColor,
-                                        startAngle = -90f,
-                                        sweepAngle = 360f * animatedProgress,
-                                        useCenter = false,
-                                        style = Stroke(width = stroke, cap = StrokeCap.Round)
-                                    )
-                                }
-                                Text(
-                                    text = "$completedToday/${todayTasks.size}",
-                                    style = MaterialTheme.typography.labelSmall.tnum(FontWeight.ExtraBold),
-                                    color = taskyColors.ink,
-                                    maxLines = 1
+                            val trackColor = taskyColors.primaryTint
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val stroke = 5.5.dp.toPx()
+                                drawArc(
+                                    color = trackColor,
+                                    startAngle = 0f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                                drawArc(
+                                    color = accentColor,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * animatedProgress,
+                                    useCenter = false,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Daily goal",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = taskyColors.ink,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = if (pendingToday == 0 && todayTasks.isNotEmpty()) {
-                                        "All done!"
-                                    } else if (todayTasks.isEmpty()) {
-                                        "No tasks"
-                                    } else {
-                                        "$pendingToday left"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                    color = taskyColors.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = "$completedToday/$goalTotal",
+                                style = MaterialTheme.typography.labelSmall.tnum(FontWeight.ExtraBold),
+                                color = taskyColors.ink,
+                                maxLines = 1
+                            )
                         }
-                    }
-
-                    // Streak card
-                    TaskyCard(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(82.dp),
-                        cornerRadius = 24.dp,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(PastelYellow, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalFireDepartment,
-                                    contentDescription = "Streak",
-                                    tint = PastelInk,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "$streakDays-day streak",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = taskyColors.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (streakDays > 0) "Keep it going" else "Start today",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                    color = taskyColors.muted,
-                                    maxLines = 1
-                                )
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Daily goal",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = taskyColors.ink,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (pendingToday == 0 && goalTotal > 0) {
+                                    "All done for today!"
+                                } else if (goalTotal == 0) {
+                                    "No tasks scheduled today"
+                                } else {
+                                    "$pendingToday left today"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = taskyColors.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -871,31 +867,74 @@ fun DashboardScreen(
             }
         }
     }
+
+    if (showShutDownDialog) {
+        ShutDownConfirmDialog(
+            onConfirmShutDown = {
+                showShutDownDialog = false
+                viewModel.shutDownApp()
+                Toast.makeText(context, "Tasky is shut down", Toast.LENGTH_SHORT).show()
+            },
+            onCancel = { showShutDownDialog = false }
+        )
+    }
+
+    if (showActivateDialog) {
+        TaskyInactiveDialog(
+            onActivate = {
+                showActivateDialog = false
+                viewModel.activateApp()
+                Toast.makeText(context, "Tasky is active - reminders synced", Toast.LENGTH_SHORT).show()
+            },
+            onLater = { showActivateDialog = false }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MuteBellButton(
+    isActive: Boolean,
     isMuted: Boolean,
     showOverdueDot: Boolean,
     animationsEnabled: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     val startColor by animateColorAsState(
-        targetValue = if (isMuted) Color(0xFFE5484D) else Color(0xFF7462DB),
+        targetValue = when {
+            !isActive -> Color(0xFF7D7B8E)
+            isMuted -> Color(0xFFE5484D)
+            else -> Color(0xFF7462DB)
+        },
         animationSpec = tween(durationMillis = if (animationsEnabled) 250 else 0),
         label = "mute_bell_grad_start"
     )
     val endColor by animateColorAsState(
-        targetValue = if (isMuted) Color(0xFFFF8A5B) else Color(0xFFF27BEF),
+        targetValue = when {
+            !isActive -> Color(0xFF646175)
+            isMuted -> Color(0xFFFF8A5B)
+            else -> Color(0xFFF27BEF)
+        },
         animationSpec = tween(durationMillis = if (animationsEnabled) 250 else 0),
         label = "mute_bell_grad_end"
     )
-    val glowColor = if (isMuted) Color(0xFFE5484D) else Color(0xFF7462DB)
+    val glowColor = when {
+        !isActive -> Color(0xFF646175)
+        isMuted -> Color(0xFFE5484D)
+        else -> Color(0xFF7462DB)
+    }
 
-    // Small bounce animation whenever mute state toggles
+    val bellState = when {
+        !isActive -> 0
+        isMuted -> 1
+        else -> 2
+    }
+
+    // Small bounce animation whenever active or mute state changes
     val bounceScale = remember { Animatable(1f) }
     var firstComposition by remember { mutableStateOf(true) }
-    LaunchedEffect(isMuted) {
+    LaunchedEffect(bellState) {
         if (firstComposition) {
             firstComposition = false
             return@LaunchedEffect
@@ -914,10 +953,10 @@ private fun MuteBellButton(
         }
     }
 
-    // Gentle ring/shake once when the Home screen opens (only when alerts are ON)
+    // Gentle ring/shake once when the Home screen opens (only when active and alerts are ON)
     val ringRotation = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        if (animationsEnabled && !isMuted) {
+        if (animationsEnabled && isActive && !isMuted) {
             delay(350L)
             val swings = listOf(-12f, 12f, -8f, 8f, -4f, 0f)
             for (angle in swings) {
@@ -929,19 +968,30 @@ private fun MuteBellButton(
         }
     }
 
-    val cdText = if (isMuted) "Unmute reminders" else "Mute all reminders"
-    val stateDesc = if (isMuted) "Muted" else "On"
+    val cdText = when {
+        !isActive -> "Tasky is inactive, tap to activate"
+        isMuted -> "Unmute reminders, long press to shut down Tasky"
+        else -> "Mute all reminders, long press to shut down Tasky"
+    }
+    val stateDesc = when {
+        !isActive -> "Inactive"
+        isMuted -> "Muted"
+        else -> "On"
+    }
 
     Box(
         modifier = Modifier
             .size(48.dp)
             .semantics {
-                role = Role.Switch
+                role = if (isActive) Role.Switch else Role.Button
                 stateDescription = stateDesc
                 contentDescription = cdText
             }
             .clip(CircleShape)
-            .clickable(onClick = onToggle)
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClick = onLongClick
+            )
             .testTag("mute_bell_button"),
         contentAlignment = Alignment.Center
     ) {
@@ -953,10 +1003,10 @@ private fun MuteBellButton(
                     scaleY = bounceScale.value
                 }
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = if (isActive) 10.dp else 4.dp,
                     shape = CircleShape,
-                    spotColor = glowColor.copy(alpha = 0.55f),
-                    ambientColor = glowColor.copy(alpha = 0.4f)
+                    spotColor = glowColor.copy(alpha = if (isActive) 0.55f else 0.25f),
+                    ambientColor = glowColor.copy(alpha = if (isActive) 0.4f else 0.2f)
                 )
                 .background(
                     brush = Brush.linearGradient(
@@ -969,7 +1019,7 @@ private fun MuteBellButton(
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
-                targetState = isMuted,
+                targetState = bellState,
                 transitionSpec = {
                     (fadeIn(tween(if (animationsEnabled) 200 else 0)) +
                         scaleIn(initialScale = 0.78f, animationSpec = tween(if (animationsEnabled) 200 else 0)))
@@ -979,21 +1029,26 @@ private fun MuteBellButton(
                         )
                 },
                 label = "mute_bell_icon_swap"
-            ) { muted ->
+            ) { state ->
+                val icon = when (state) {
+                    0 -> Icons.Rounded.PowerSettingsNew
+                    1 -> Icons.Rounded.NotificationsOff
+                    else -> Icons.Rounded.NotificationsActive
+                }
                 Icon(
-                    imageVector = if (muted) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
+                    imageVector = icon,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier
                         .size(22.dp)
                         .graphicsLayer {
-                            rotationZ = if (muted) 0f else ringRotation.value
+                            rotationZ = if (state == 2) ringRotation.value else 0f
                         }
                 )
             }
         }
 
-        if (showOverdueDot) {
+        if (showOverdueDot && isActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1118,13 +1173,11 @@ private fun NextReminderHeroCard(
             } else {
                 val task = nextInfo.task
                 val remainingText = formatRemainingTime(nextInfo.triggerTimeMillis - nowMillis)
-                val repeatText = when (task.repeatRule.uppercase()) {
-                    "DAILY" -> " · repeats daily"
-                    "WEEKLY" -> " · repeats weekly"
-                    "MONTHLY" -> " · repeats monthly"
-                    "YEARLY" -> " · repeats yearly"
-                    else -> ""
-                }
+                val isRepeating = !task.isStatic && RecurrenceUtils.isRepeating(task)
+                val repeatText = if (isRepeating) {
+                    val label = RecurrenceUtils.repeatLabel(task.repeatRule, task.repeatInterval)
+                    if (label.isNotBlank()) " · ${label.lowercase()}" else ""
+                } else ""
                 val chipText = buildString {
                     append(task.categoryName.ifBlank { "Reminder" })
                     append(" · ")
@@ -1166,15 +1219,28 @@ private fun NextReminderHeroCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Text(
-                        text = "$remainingText$repeatText",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = onAccent.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isRepeating) {
+                            RepeatIconBadge(
+                                repeatRule = task.repeatRule,
+                                repeatInterval = task.repeatInterval,
+                                onColoredCard = true,
+                                iconSize = 13.dp
+                            )
+                        }
+                        Text(
+                            text = "$remainingText$repeatText",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = onAccent.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Box(
@@ -1228,7 +1294,8 @@ fun TaskDashboardItem(
     val timeStr = remember(task.startTime, task.hasTime, timePattern) {
         if (task.hasTime) SimpleDateFormat(timePattern, Locale.getDefault()).format(Date(task.startTime)) else null
     }
-    val isOverdue = !task.isCompleted && (
+    val isRepeating = !task.isStatic && RecurrenceUtils.isRepeating(task)
+    val isOverdue = !task.isStatic && !task.isCompleted && !isRepeating && (
         (task.hasTime && task.startTime < now) ||
             (!task.hasTime && task.dueDate < Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
@@ -1272,17 +1339,31 @@ fun TaskDashboardItem(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = task.title,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else null
-                ),
-                color = if (task.isCompleted) taskyColors.muted else taskyColors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        textDecoration = if (task.isCompleted) TextDecoration.LineThrough else null
+                    ),
+                    color = if (task.isCompleted) taskyColors.muted else taskyColors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isRepeating) {
+                    RepeatIconBadge(
+                        repeatRule = task.repeatRule,
+                        repeatInterval = task.repeatInterval,
+                        onColoredCard = false,
+                        iconSize = 15.dp
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)

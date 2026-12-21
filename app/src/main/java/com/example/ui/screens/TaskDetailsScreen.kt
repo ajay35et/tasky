@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.ChecklistItem
 import com.example.ui.TaskViewModel
 import com.example.ui.theme.*
+import com.example.util.RecurrenceUtils
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -169,156 +171,197 @@ fun TaskDetailsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            // Black pill with time range
-                            val rangePillText = if (t.hasTime) {
-                                "${timeFormat.format(Date(t.startTime))} – ${timeFormat.format(Date(t.endTime))}"
-                            } else {
-                                "All day"
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = if (taskyColors.isDark) taskyColors.ink else TaskyInkLight
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            // Black pill with time range (hidden for static tasks)
+                            if (!t.isStatic) {
+                                val rangePillText = if (t.hasTime) {
+                                    "${timeFormat.format(Date(t.startTime))} – ${timeFormat.format(Date(t.endTime))}"
+                                } else {
+                                    "All day"
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (taskyColors.isDark) taskyColors.ink else TaskyInkLight
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Schedule,
-                                        contentDescription = null,
-                                        tint = if (taskyColors.isDark) TaskyInkLight else Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = rangePillText,
-                                        style = MaterialTheme.typography.labelSmall.tnum(FontWeight.Bold),
-                                        color = if (taskyColors.isDark) TaskyInkLight else Color.White
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Schedule,
+                                            contentDescription = null,
+                                            tint = if (taskyColors.isDark) TaskyInkLight else Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = rangePillText,
+                                            style = MaterialTheme.typography.labelSmall.tnum(FontWeight.Bold),
+                                            color = if (taskyColors.isDark) TaskyInkLight else Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Centered title (26sp, 800) with optional red repeat icon
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = t.title,
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontSize = 26.sp,
+                                        lineHeight = 32.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = taskyColors.ink,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (!t.isStatic && RecurrenceUtils.isRepeating(t)) {
+                                    RepeatIconBadge(
+                                        repeatRule = t.repeatRule,
+                                        repeatInterval = t.repeatInterval,
+                                        iconSize = 20.dp
                                     )
                                 }
                             }
 
-                            // Centered title (26sp, 800)
-                            Text(
-                                text = t.title,
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontSize = 26.sp,
-                                    lineHeight = 32.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                ),
-                                color = taskyColors.ink,
-                                textAlign = TextAlign.Center
-                            )
-
-                            // Centered description (muted, max 2 lines)
+                            // Description (full text for static tasks; max 2 lines for regular tasks)
                             if (t.description.isNotBlank()) {
                                 Text(
                                     text = t.description,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = taskyColors.muted,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = if (t.isStatic) Int.MAX_VALUE else 2,
+                                    overflow = if (t.isStatic) TextOverflow.Clip else TextOverflow.Ellipsis
                                 )
                             }
 
-                            // Chips row: Category (pastel blue), Priority, Date
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TaskyChip(
-                                    label = t.categoryName.ifBlank { "Task" },
-                                    containerColor = PastelBlue,
-                                    contentColor = PastelInk
-                                )
-                                val isHighPriority = t.priority.equals("HIGH", ignoreCase = true) ||
-                                    t.priority.equals("CRITICAL", ignoreCase = true)
-                                TaskyChip(
-                                    label = t.priority.lowercase().replaceFirstChar { it.uppercase() },
-                                    containerColor = if (isHighPriority) taskyColors.dangerBg else taskyColors.cardSubtle,
-                                    contentColor = if (isHighPriority) taskyColors.dangerText else taskyColors.ink
-                                )
-                                TaskyChip(
-                                    label = shortDateFormat.format(Date(t.dueDate)),
-                                    containerColor = taskyColors.cardSubtle,
-                                    contentColor = taskyColors.muted
-                                )
-                            }
-
-                            // Two info cards side by side (cardSubtle)
-                            val reminderLabel = when {
-                                t.reminderOffsetMinutes < 0 -> "Alerts off"
-                                t.reminderOffsetMinutes == 0 -> "At event time"
-                                else -> "${t.reminderOffsetMinutes} min before"
-                            }
-                            val repeatLabel = when (t.repeatRule.uppercase()) {
-                                "DAILY" -> "Every ${t.repeatInterval} day${if (t.repeatInterval > 1) "s" else ""}"
-                                "WEEKLY" -> "Every ${t.repeatInterval} week${if (t.repeatInterval > 1) "s" else ""}"
-                                "MONTHLY" -> "Every ${t.repeatInterval} month${if (t.repeatInterval > 1) "s" else ""}"
-                                "YEARLY" -> "Every ${t.repeatInterval} year${if (t.repeatInterval > 1) "s" else ""}"
-                                else -> "Does not repeat"
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = taskyColors.cardSubtle
+                            if (t.isStatic) {
+                                // Static task chips: Static category (pin) + Created date only
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.NotificationsActive,
-                                            contentDescription = "Reminder alert",
-                                            tint = accentColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Reminder alert",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = taskyColors.muted
-                                        )
-                                        Text(
-                                            text = reminderLabel,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                                            color = taskyColors.ink,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    TaskyChip(
+                                        label = "Static",
+                                        containerColor = if (taskyColors.isDark) Color(0xFF607D8B).copy(alpha = 0.25f) else PastelStatic,
+                                        contentColor = if (taskyColors.isDark) Color(0xFFCFD8DC) else Color(0xFF37474F),
+                                        leadingIcon = Icons.Rounded.PushPin
+                                    )
+                                    TaskyChip(
+                                        label = "Created ${shortDateFormat.format(Date(t.createdDate))}",
+                                        containerColor = taskyColors.cardSubtle,
+                                        contentColor = taskyColors.muted
+                                    )
                                 }
-                                Surface(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = taskyColors.cardSubtle
+                            } else {
+                                // Chips row: Category (pastel blue), Priority, Date
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    TaskyChip(
+                                        label = t.categoryName.ifBlank { "Task" },
+                                        containerColor = pastelColorForCategory(t.categoryName.ifBlank { "Task" }),
+                                        contentColor = PastelInk
+                                    )
+                                    val isHighPriority = t.priority.equals("HIGH", ignoreCase = true) ||
+                                        t.priority.equals("CRITICAL", ignoreCase = true)
+                                    TaskyChip(
+                                        label = t.priority.lowercase().replaceFirstChar { it.uppercase() },
+                                        containerColor = if (isHighPriority) taskyColors.dangerBg else taskyColors.cardSubtle,
+                                        contentColor = if (isHighPriority) taskyColors.dangerText else taskyColors.ink
+                                    )
+                                    TaskyChip(
+                                        label = shortDateFormat.format(Date(t.dueDate)),
+                                        containerColor = taskyColors.cardSubtle,
+                                        contentColor = taskyColors.muted
+                                    )
+                                }
+
+                                // Two info cards side by side (cardSubtle)
+                                val reminderLabel = when {
+                                    t.reminderOffsetMinutes < 0 -> "Alerts off"
+                                    t.reminderOffsetMinutes == 0 -> "At event time"
+                                    else -> "${t.reminderOffsetMinutes} min before"
+                                }
+                                val repeatLabel = if (RecurrenceUtils.isRepeating(t)) {
+                                    RecurrenceUtils.repeatLabel(t.repeatRule, t.repeatInterval)
+                                } else {
+                                    "Does not repeat"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = taskyColors.cardSubtle
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Loop,
-                                            contentDescription = "Repeat rule",
-                                            tint = accentColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Repeat rule",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = taskyColors.muted
-                                        )
-                                        Text(
-                                            text = repeatLabel,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
-                                            color = taskyColors.ink,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NotificationsActive,
+                                                contentDescription = "Reminder alert",
+                                                tint = accentColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Reminder alert",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = taskyColors.muted
+                                            )
+                                            Text(
+                                                text = reminderLabel,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                                color = taskyColors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(22.dp),
+                                        color = taskyColors.cardSubtle
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (RecurrenceUtils.isRepeating(t)) {
+                                                RepeatIconBadge(
+                                                    repeatRule = t.repeatRule,
+                                                    repeatInterval = t.repeatInterval,
+                                                    iconSize = 18.dp
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Loop,
+                                                    contentDescription = "Repeat rule",
+                                                    tint = accentColor,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Repeat rule",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = taskyColors.muted
+                                            )
+                                            Text(
+                                                text = repeatLabel,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                                                color = taskyColors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -439,36 +482,58 @@ fun TaskDetailsScreen(
                             Spacer(modifier = Modifier.height(12.dp))
                         }
 
-                        // Pinned bottom action row: Done / Tomorrow / Skip
-                        HorizontalDivider(color = taskyColors.divider)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            TaskyPrimaryButton(
-                                text = if (t.isCompleted) "Reopen" else "Done",
-                                onClick = { viewModel.toggleTaskCompletion(t) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TaskyOutlineButton(
-                                text = "Tomorrow",
-                                onClick = {
-                                    viewModel.postponeTask(t)
-                                    onNavigateBack()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TaskyOutlineButton(
-                                text = "Skip",
-                                onClick = {
-                                    viewModel.ignoreTask(t)
-                                    onNavigateBack()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                        if (t.isStatic) {
+                            // Static task: no action buttons — non-clickable theme red "Completed" message bar
+                            HorizontalDivider(color = taskyColors.divider)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(taskyColors.dangerBg)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Completed",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = taskyColors.dangerText,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            // Pinned bottom action row: Done / Tomorrow / Skip
+                            HorizontalDivider(color = taskyColors.divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TaskyPrimaryButton(
+                                    text = if (t.isCompleted) "Reopen" else "Done",
+                                    onClick = { viewModel.toggleTaskCompletion(t) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TaskyOutlineButton(
+                                    text = "Tomorrow",
+                                    onClick = {
+                                        viewModel.postponeTask(t)
+                                        onNavigateBack()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TaskyOutlineButton(
+                                    text = "Skip",
+                                    onClick = {
+                                        viewModel.ignoreTask(t)
+                                        onNavigateBack()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }

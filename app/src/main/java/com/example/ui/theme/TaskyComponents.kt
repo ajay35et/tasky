@@ -21,6 +21,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,7 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DefaultCategories
 import com.example.ui.components.CategoryIcon
+import com.example.util.RecurrenceUtils
 import kotlinx.coroutines.delay
 
 @Composable
@@ -451,18 +456,188 @@ fun CategoryPastelIcon(
     cornerRadius: Dp = 14.dp,
     backgroundColor: Color = pastelColorForCategory(categoryName)
 ) {
+    val isStatic = DefaultCategories.isReservedCategory(categoryName)
     Box(
         modifier = modifier
             .size(size)
             .background(backgroundColor, RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center
     ) {
-        CategoryIcon(
-            categoryName = categoryName,
-            size = size * 0.62f,
-            animated = false
+        if (isStatic) {
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = "Static task",
+                tint = Color(0xFF607D8B),
+                modifier = Modifier.size(size * 0.56f)
+            )
+        } else {
+            CategoryIcon(
+                categoryName = categoryName,
+                size = size * 0.62f,
+                animated = false
+            )
+        }
+    }
+}
+
+@Composable
+fun RepeatIconBadge(
+    repeatRule: String,
+    repeatInterval: Int = 1,
+    onColoredCard: Boolean = false,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 15.dp
+) {
+    if (repeatRule.isBlank() || repeatRule.equals("NONE", ignoreCase = true)) return
+    val label = RecurrenceUtils.repeatLabel(repeatRule, repeatInterval).ifBlank { "Repeating task" }
+    if (onColoredCard) {
+        Box(
+            modifier = modifier
+                .size(iconSize + 7.dp)
+                .background(Color.White.copy(alpha = 0.94f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Repeat,
+                contentDescription = label,
+                tint = Color(0xFFE5484D),
+                modifier = Modifier.size(iconSize - 1.dp)
+            )
+        }
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.Repeat,
+            contentDescription = label,
+            tint = Color(0xFFE5484D),
+            modifier = modifier.size(iconSize)
         )
     }
+}
+
+@Composable
+fun ShutDownConfirmDialog(
+    onConfirmShutDown: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val taskyColors = LocalTaskyColors.current
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = if (taskyColors.isDark) taskyColors.cardElevated else taskyColors.card,
+        shape = RoundedCornerShape(32.dp),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .background(taskyColors.dangerBg, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = TaskyDanger,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "Shut down Tasky?",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = taskyColors.ink
+            )
+        },
+        text = {
+            Text(
+                text = "Reminders, notifications and pop-ups will stop completely until you activate the app again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = taskyColors.muted
+            )
+        },
+        confirmButton = {
+            TaskyDangerButton(
+                text = "Shut down",
+                onClick = onConfirmShutDown,
+                modifier = Modifier.testTag("confirm_shutdown_button")
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("cancel_shutdown_button")
+            ) {
+                Text(
+                    text = "Cancel",
+                    color = taskyColors.textSecondary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    )
+}
+
+@Composable
+fun TaskyInactiveDialog(
+    onActivate: () -> Unit,
+    onLater: () -> Unit
+) {
+    val taskyColors = LocalTaskyColors.current
+    AlertDialog(
+        onDismissRequest = onLater,
+        containerColor = if (taskyColors.isDark) taskyColors.cardElevated else taskyColors.card,
+        shape = RoundedCornerShape(32.dp),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .background(taskyColors.cardSubtle, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = taskyColors.muted,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "Tasky is inactive",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = taskyColors.ink
+            )
+        },
+        text = {
+            Text(
+                text = "Reminders and pop-ups are off. Activate the app to get your tasks on time.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = taskyColors.muted
+            )
+        },
+        confirmButton = {
+            TaskyPrimaryButton(
+                text = "Activate",
+                onClick = onActivate,
+                modifier = Modifier.testTag("activate_app_dialog_button")
+            )
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onLater,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("inactive_later_dialog_button")
+            ) {
+                Text(
+                    text = "Later",
+                    color = taskyColors.textSecondary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    )
 }
 
 @Composable

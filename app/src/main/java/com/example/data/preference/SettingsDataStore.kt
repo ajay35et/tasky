@@ -29,6 +29,8 @@ class SettingsDataStore(private val context: Context) {
         val LAST_NOTIFIED_VERSION_CODE_KEY = intPreferencesKey("last_notified_version_code")
         val LAST_UPDATE_CHECK_TIME_KEY = longPreferencesKey("last_update_check_time")
         val NOTIFICATIONS_MUTED_KEY = booleanPreferencesKey("notifications_muted")
+        val APP_ACTIVE_KEY = booleanPreferencesKey("app_active")
+        val REPEAT_DEDUP_DONE_KEY = booleanPreferencesKey("repeat_dedup_done")
     }
 
     val themeFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -97,6 +99,14 @@ class SettingsDataStore(private val context: Context) {
 
     val notificationsMutedFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[NOTIFICATIONS_MUTED_KEY] ?: false
+    }
+
+    val appActiveFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[APP_ACTIVE_KEY] ?: true
+    }
+
+    val repeatDedupDoneFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[REPEAT_DEDUP_DONE_KEY] ?: false
     }
 
     suspend fun setTheme(theme: String) {
@@ -198,6 +208,18 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setNotificationsMuted(muted: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[NOTIFICATIONS_MUTED_KEY] = muted
+        }
+    }
+
+    suspend fun setAppActive(active: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[APP_ACTIVE_KEY] = active
+        }
+    }
+
+    suspend fun setRepeatDedupDone(done: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[REPEAT_DEDUP_DONE_KEY] = done
         }
     }
 }

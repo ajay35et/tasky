@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.*
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ChecklistItem
+import com.example.data.model.DefaultCategories
 import com.example.data.model.Task
 import com.example.ui.TaskViewModel
 import com.example.ui.theme.*
@@ -65,6 +67,7 @@ import java.util.*
 fun AddEditTaskScreen(
     viewModel: TaskViewModel,
     taskId: Int?,
+    initialDateMillis: Long? = null,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -90,7 +93,15 @@ fun AddEditTaskScreen(
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
-    var selectedDate by remember { mutableStateOf(Calendar.getInstance()) }
+    var selectedDate by remember(initialDateMillis) {
+        mutableStateOf(
+            Calendar.getInstance().apply {
+                if (initialDateMillis != null && initialDateMillis > 0L) {
+                    timeInMillis = initialDateMillis
+                }
+            }
+        )
+    }
     var hasTime by remember { mutableStateOf(false) }
     var selectedStartTime by remember {
         mutableStateOf(Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) })
@@ -173,6 +184,7 @@ fun AddEditTaskScreen(
     val dateFormat = remember { SimpleDateFormat("EEE, d MMM yyyy", Locale.getDefault()) }
     val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val isEditing = taskId != null && taskId != -1
+    val isStaticSelected = DefaultCategories.isReservedCategory(categoryName)
 
     fun saveTaskAndExit() {
         if (title.isBlank()) return
@@ -220,30 +232,62 @@ fun AddEditTaskScreen(
         }
 
         val trimmedCategory = categoryName.trim()
-        val t = Task(
-            id = loadedTask?.id ?: 0,
-            title = title.trim(),
-            description = description.trim(),
-            notes = notes.trim(),
-            dueDate = calendarDate.timeInMillis,
-            hasTime = hasTime,
-            startTime = startMillis,
-            endTime = endMillis,
-            priority = priority,
-            categoryName = trimmedCategory,
-            colorHex = if (trimmedCategory.isBlank()) "#7462DB" else categoryColorHex,
-            repeatRule = repeatRule,
-            repeatInterval = repeatInterval,
-            reminderOffsetMinutes = reminderOffsetMinutes,
-            vibrationEnabled = vibrationEnabled,
-            customSound = if (customSound == "DEFAULT") null else customSound,
-            checklistJson = checklistJsonStr,
-            isCompleted = loadedTask?.isCompleted ?: false,
-            isArchived = loadedTask?.isArchived ?: false,
-            lastReminderTime = loadedTask?.lastReminderTime ?: 0L,
-            createdDate = loadedTask?.createdDate ?: System.currentTimeMillis(),
-            updatedDate = System.currentTimeMillis()
-        )
+        val saveAsStatic = DefaultCategories.isReservedCategory(trimmedCategory)
+        val now = System.currentTimeMillis()
+        val createdTs = loadedTask?.createdDate ?: now
+        val t = if (saveAsStatic) {
+            Task(
+                id = loadedTask?.id ?: 0,
+                title = title.trim(),
+                description = description.trim(),
+                notes = notes.trim(),
+                dueDate = createdTs,
+                hasTime = false,
+                startTime = 0L,
+                endTime = 0L,
+                priority = "MEDIUM",
+                categoryName = DefaultCategories.STATIC_CATEGORY_NAME,
+                colorHex = DefaultCategories.STATIC_COLOR_HEX,
+                repeatRule = "NONE",
+                repeatInterval = 1,
+                reminderOffsetMinutes = -1,
+                vibrationEnabled = vibrationEnabled,
+                customSound = null,
+                checklistJson = checklistJsonStr,
+                isCompleted = loadedTask?.isCompleted ?: false,
+                isArchived = loadedTask?.isArchived ?: false,
+                isStatic = true,
+                lastReminderTime = 0L,
+                createdDate = createdTs,
+                updatedDate = now
+            )
+        } else {
+            Task(
+                id = loadedTask?.id ?: 0,
+                title = title.trim(),
+                description = description.trim(),
+                notes = notes.trim(),
+                dueDate = calendarDate.timeInMillis,
+                hasTime = hasTime,
+                startTime = startMillis,
+                endTime = endMillis,
+                priority = priority,
+                categoryName = trimmedCategory,
+                colorHex = if (trimmedCategory.isBlank()) "#7462DB" else categoryColorHex,
+                repeatRule = repeatRule,
+                repeatInterval = repeatInterval,
+                reminderOffsetMinutes = reminderOffsetMinutes,
+                vibrationEnabled = vibrationEnabled,
+                customSound = if (customSound == "DEFAULT") null else customSound,
+                checklistJson = checklistJsonStr,
+                isCompleted = loadedTask?.isCompleted ?: false,
+                isArchived = loadedTask?.isArchived ?: false,
+                isStatic = false,
+                lastReminderTime = loadedTask?.lastReminderTime ?: 0L,
+                createdDate = createdTs,
+                updatedDate = now
+            )
+        }
 
         if (loadedTask != null) {
             viewModel.updateTask(t)
@@ -488,8 +532,41 @@ fun AddEditTaskScreen(
                 }
             }
 
+            // Static Task Info Note (shown instead of Priority / Schedule / Repeat / Reminder)
+            if (isStaticSelected) {
+                TaskyCard(
+                    cornerRadius = 24.dp,
+                    containerColor = PastelStatic.copy(alpha = if (taskyColors.isDark) 0.16f else 0.75f),
+                    borderColor = Color(0xFF607D8B).copy(alpha = 0.25f)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(Color.White.copy(alpha = if (taskyColors.isDark) 0.12f else 0.85f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Static task note",
+                                tint = Color(0xFF607D8B),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "Static tasks have no date, time or reminder. They stay saved here until you delete them.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (taskyColors.isDark) taskyColors.ink else Color(0xFF263238)
+                        )
+                    }
+                }
+            }
+
             // Priority Card
-            TaskyStaggeredReveal(index = 3) {
+            if (!isStaticSelected) TaskyStaggeredReveal(index = 3) {
                 TaskyCard(cornerRadius = 28.dp) {
                     TaskySectionLabel(text = "Priority")
                     Spacer(modifier = Modifier.height(12.dp))
@@ -540,7 +617,7 @@ fun AddEditTaskScreen(
             }
 
             // Schedule Card
-            TaskyStaggeredReveal(index = 4) {
+            if (!isStaticSelected) TaskyStaggeredReveal(index = 4) {
                 TaskyCard(cornerRadius = 28.dp) {
                     TaskySectionLabel(text = "Schedule")
                     Spacer(modifier = Modifier.height(12.dp))
@@ -747,7 +824,7 @@ fun AddEditTaskScreen(
             }
 
             // Repeat Card
-            TaskyStaggeredReveal(index = 5) {
+            if (!isStaticSelected) TaskyStaggeredReveal(index = 5) {
                 TaskyCard(cornerRadius = 28.dp) {
                     TaskySectionLabel(text = "Repeat")
                     Spacer(modifier = Modifier.height(10.dp))
@@ -867,7 +944,7 @@ fun AddEditTaskScreen(
             }
 
             // Reminder Card
-            TaskyStaggeredReveal(index = 6) {
+            if (!isStaticSelected) TaskyStaggeredReveal(index = 6) {
                 TaskyCard(cornerRadius = 28.dp) {
                     TaskySectionLabel(text = "Reminder")
                     Spacer(modifier = Modifier.height(12.dp))

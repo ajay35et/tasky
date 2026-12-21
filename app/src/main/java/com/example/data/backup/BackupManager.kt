@@ -8,6 +8,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.model.Category
 import com.example.data.model.ReminderHistory
 import com.example.data.model.Task
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.SettingsDataStore
 import com.example.data.preference.SnoozeStorage
 import com.example.receiver.ScheduleResult
@@ -98,7 +99,9 @@ object BackupManager {
     ): ExportBackupResult = withContext(Dispatchers.IO) {
         try {
             val allTasks = database.taskDao().getAllTasksForBackup()
-            val allCategories = database.categoryDao().getAllCategoriesList()
+            val allCategories = com.example.data.model.DefaultCategories.sortCategories(
+                database.categoryDao().getAllCategoriesList()
+            )
             val allHistory = database.reminderHistoryDao().getAllHistoryList()
             val snoozeMap = SnoozeStorage.getAllSnoozes(context)
 
@@ -142,6 +145,7 @@ object BackupManager {
                         categoryName = task.categoryName,
                         isCompleted = task.isCompleted,
                         isArchived = task.isArchived,
+                        isStatic = task.isStatic,
                         colorHex = task.colorHex,
                         repeatRule = task.repeatRule,
                         repeatInterval = task.repeatInterval,
@@ -260,10 +264,10 @@ object BackupManager {
                 // 2. Merge Tasks with deduplication (never delete/overwrite existing rows)
                 val existingTasks = taskDao.getAllTasksForBackup()
                 val existingDedupKeys = existingTasks
-                    .map { taskDedupKey(it.title, it.hasTime, it.startTime, it.dueDate, it.categoryName) }
+                    .map { taskDedupKey(it.title, it.hasTime, it.startTime, it.dueDate, it.categoryName, it.isStatic) }
                     .toMutableSet()
                 val existingExactIds = existingTasks.associateBy {
-                    taskExactIdentityKey(it.title, it.dueDate, it.startTime, it.createdDate)
+                    taskExactIdentityKey(it.title, it.dueDate, it.startTime, it.createdDate, it.isStatic)
                 }.mapValues { it.value.id }
 
                 val snoozeByOldTaskId = payload.snoozes
@@ -279,18 +283,22 @@ object BackupManager {
                         continue
                     }
                     val cleanCategory = rawTask.categoryName.trim()
+                    val isStaticTask = rawTask.isStatic ||
+                        com.example.data.model.DefaultCategories.isReservedCategory(cleanCategory)
                     val dedupKey = taskDedupKey(
                         title = cleanTitle,
                         hasTime = rawTask.hasTime,
                         startTime = rawTask.startTime,
                         dueDate = rawTask.dueDate,
-                        categoryName = cleanCategory
+                        categoryName = cleanCategory,
+                        isStatic = isStaticTask
                     )
                     val exactKey = taskExactIdentityKey(
                         title = cleanTitle,
                         dueDate = rawTask.dueDate,
                         startTime = rawTask.startTime,
-                        createdDate = rawTask.createdDate
+                        createdDate = rawTask.createdDate,
+                        isStatic = isStaticTask
                     )
 
                     val existingIdForExact = if (rawTask.createdDate > 0L) existingExactIds[exactKey] else null
@@ -314,19 +322,23 @@ object BackupManager {
                         title = cleanTitle,
                         description = rawTask.description,
                         notes = rawTask.notes,
-                        dueDate = rawTask.dueDate,
-                        hasTime = rawTask.hasTime,
-                        startTime = rawTask.startTime,
-                        endTime = rawTask.endTime,
+                        dueDate = if (isStaticTask) (if (rawTask.createdDate > 0L) rawTask.createdDate else now) else rawTask.dueDate,
+                        hasTime = if (isStaticTask) false else rawTask.hasTime,
+                        startTime = if (isStaticTask) 0L else rawTask.startTime,
+                        endTime = if (isStaticTask) 0L else rawTask.endTime,
                         priority = safePriority,
-                        categoryName = cleanCategory,
+                        categoryName = if (isStaticTask) com.example.data.model.DefaultCategories.STATIC_CATEGORY_NAME else cleanCategory,
                         isCompleted = rawTask.isCompleted,
                         isArchived = rawTask.isArchived,
-                        colorHex = sanitizeColorHex(rawTask.colorHex, "#4CAF50"),
-                        repeatRule = safeRepeatRule,
-                        repeatInterval = rawTask.repeatInterval.coerceAtLeast(1),
-                        reminderOffsetMinutes = rawTask.reminderOffsetMinutes.coerceAtLeast(-1),
-                        lastReminderTime = rawTask.lastReminderTime,
+                        isStatic = isStaticTask,
+                        colorHex = sanitizeColorHex(
+                            if (isStaticTask) com.example.data.model.DefaultCategories.STATIC_COLOR_HEX else rawTask.colorHex,
+                            if (isStaticTask) com.example.data.model.DefaultCategories.STATIC_COLOR_HEX else "#4CAF50"
+                        ),
+                        repeatRule = if (isStaticTask) "NONE" else safeRepeatRule,
+                        repeatInterval = if (isStaticTask) 1 else rawTask.repeatInterval.coerceAtLeast(1),
+                        reminderOffsetMinutes = if (isStaticTask) -1 else rawTask.reminderOffsetMinutes.coerceAtLeast(-1),
+                        lastReminderTime = if (isStaticTask) 0L else rawTask.lastReminderTime,
                         vibrationEnabled = rawTask.vibrationEnabled,
                         customSound = rawTask.customSound,
                         checklistJson = rawTask.checklistJson.ifBlank { "[]" },
@@ -343,7 +355,7 @@ object BackupManager {
                         importedTaskIdMap[rawTask.id] = insertedId
                     }
 
-                    if (!savedTask.isCompleted && !savedTask.isArchived) {
+                    if (!savedTask.isCompleted && !savedTask.isArchived && !savedTask.isStatic) {
                         val snooze = if (rawTask.id > 0) snoozeByOldTaskId[rawTask.id] else null
                         tasksToSchedule.add(savedTask to snooze)
                     }
@@ -374,29 +386,32 @@ object BackupManager {
                 }
             }
 
-            // 4. Re-schedule alarms and snoozes for newly imported ongoing/future tasks
+            // 4. Re-schedule alarms and snoozes for newly imported ongoing/future tasks (only when active)
             val scheduler = TaskAlarmScheduler(context)
             val now = System.currentTimeMillis()
             var scheduledAlarms = 0
-            for ((task, snoozeEntry) in tasksToSchedule) {
-                if (snoozeEntry != null && snoozeEntry.snoozeTimeMillis > now) {
-                    val snoozeValid = task.endTime <= 0L || snoozeEntry.snoozeTimeMillis <= task.endTime
-                    if (snoozeValid) {
-                        SnoozeStorage.setAttemptCount(
-                            context,
-                            task.id,
-                            snoozeEntry.attemptCount.coerceAtLeast(1)
-                        )
-                        if (scheduler.scheduleSnoozeAlarm(task, snoozeEntry.snoozeTimeMillis)) {
-                            scheduledAlarms++
-                            continue
+            if (AppActiveStorage.isActive(context)) {
+                for ((task, snoozeEntry) in tasksToSchedule) {
+                    if (task.isStatic) continue
+                    if (snoozeEntry != null && snoozeEntry.snoozeTimeMillis > now) {
+                        val snoozeValid = task.endTime <= 0L || snoozeEntry.snoozeTimeMillis <= task.endTime
+                        if (snoozeValid) {
+                            SnoozeStorage.setAttemptCount(
+                                context,
+                                task.id,
+                                snoozeEntry.attemptCount.coerceAtLeast(1)
+                            )
+                            if (scheduler.scheduleSnoozeAlarm(task, snoozeEntry.snoozeTimeMillis)) {
+                                scheduledAlarms++
+                                continue
+                            }
                         }
                     }
-                }
 
-                if (task.reminderOffsetMinutes >= 0) {
-                    if (scheduler.scheduleAlarm(task) == ScheduleResult.SCHEDULED) {
-                        scheduledAlarms++
+                    if (task.reminderOffsetMinutes >= 0) {
+                        if (scheduler.scheduleAlarm(task) == ScheduleResult.SCHEDULED) {
+                            scheduledAlarms++
+                        }
                     }
                 }
             }
@@ -494,8 +509,12 @@ object BackupManager {
         hasTime: Boolean,
         startTime: Long,
         dueDate: Long,
-        categoryName: String
+        categoryName: String,
+        isStatic: Boolean
     ): String {
+        if (isStatic) {
+            return "${normalizeKey(title)}|STATIC|${normalizeKey(categoryName)}"
+        }
         val scheduledTime = if (hasTime) startTime else dueDate
         return "${normalizeKey(title)}|$scheduledTime|${normalizeKey(categoryName)}"
     }
@@ -504,9 +523,14 @@ object BackupManager {
         title: String,
         dueDate: Long,
         startTime: Long,
-        createdDate: Long
+        createdDate: Long,
+        isStatic: Boolean
     ): String {
-        return "${normalizeKey(title)}|$dueDate|$startTime|$createdDate"
+        return if (isStatic) {
+            "${normalizeKey(title)}|STATIC|$createdDate"
+        } else {
+            "${normalizeKey(title)}|$dueDate|$startTime|$createdDate"
+        }
     }
 
     private fun historyDedupKey(

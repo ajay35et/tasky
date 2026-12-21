@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import com.example.data.local.AppDatabase
 import com.example.data.model.ReminderHistory
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +18,10 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         Log.d("BootReceiver", "BootReceiver started. Received broadcast action: $action")
+        if (!AppActiveStorage.isActive(context)) {
+            Log.d("BootReceiver", "Tasky is inactive/shut down; skipping alarm reschedule on $action")
+            return
+        }
 
         val triggerActions = setOf(
             Intent.ACTION_BOOT_COMPLETED,

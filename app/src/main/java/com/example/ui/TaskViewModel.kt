@@ -16,9 +16,11 @@ import com.example.data.model.Category
 import com.example.data.model.DefaultCategories
 import com.example.data.model.ReminderHistory
 import com.example.data.model.Task
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.MuteStorage
 import com.example.data.preference.SettingsDataStore
 import com.example.data.preference.SnoozeStorage
+import com.example.data.recurrence.RecurrenceHelper
 import com.example.data.repository.TaskRepository
 import com.example.data.update.AppUpdateChecker
 import com.example.data.update.AppUpdateNotificationHelper
@@ -26,6 +28,7 @@ import com.example.data.update.AppUpdateScheduler
 import com.example.data.update.GitHubReleaseVersion
 import com.example.data.update.UpdateCheckResult
 import com.example.receiver.TaskAlarmScheduler
+import com.example.util.AppLifecycleController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -74,22 +77,39 @@ fun findNextReminder(
 ): NextReminderInfo? {
     return tasks
         .asSequence()
-        .filter { !it.isCompleted && !it.isArchived && it.reminderOffsetMinutes >= 0 }
-        .filter { task -> task.endTime <= 0L || now < task.endTime }
+        .filter { !it.isStatic && !it.isCompleted && !it.isArchived && it.reminderOffsetMinutes >= 0 }
         .mapNotNull { task ->
+            val isRepeating = RecurrenceHelper.isRepeating(task)
             val snoozeTime = snoozes[task.id] ?: 0L
-            val useSnooze = snoozeTime > now && (task.endTime <= 0L || snoozeTime <= task.endTime)
-            val effectiveTrigger = if (useSnooze) snoozeTime else computeTaskTriggerTimeMillis(task)
-            val validTrigger = effectiveTrigger > now && (task.endTime <= 0L || effectiveTrigger <= task.endTime)
-            if (validTrigger) {
-                NextReminderInfo(
+            val useSnooze = snoozeTime > now && (isRepeating || task.endTime <= 0L || snoozeTime <= task.endTime)
+            if (useSnooze) {
+                return@mapNotNull NextReminderInfo(
                     task = task,
-                    triggerTimeMillis = effectiveTrigger,
-                    isSnoozed = useSnooze
+                    triggerTimeMillis = snoozeTime,
+                    isSnoozed = true
                 )
-            } else {
-                null
             }
+
+            val effectiveTrigger = if (isRepeating) {
+                val storedTrigger = computeTaskTriggerTimeMillis(task)
+                if (storedTrigger > now) {
+                    storedTrigger
+                } else {
+                    val nextOcc = RecurrenceHelper.nextOccurrence(task, now)
+                    val nextTrigger = computeTaskTriggerTimeMillis(nextOcc)
+                    if (nextTrigger > now) nextTrigger else return@mapNotNull null
+                }
+            } else {
+                if (task.endTime > 0L && now >= task.endTime) return@mapNotNull null
+                val t = computeTaskTriggerTimeMillis(task)
+                if (t > now && (task.endTime <= 0L || t <= task.endTime)) t else return@mapNotNull null
+            }
+
+            NextReminderInfo(
+                task = task,
+                triggerTimeMillis = effectiveTrigger,
+                isSnoozed = false
+            )
         }
         .minWithOrNull(
             compareBy<NextReminderInfo>(
@@ -119,6 +139,9 @@ class TaskViewModel(
     private val _notificationsMuted = MutableStateFlow(MuteStorage.isMuted(context))
     val notificationsMuted: StateFlow<Boolean> = _notificationsMuted.asStateFlow()
 
+    private val _appActive = MutableStateFlow(AppActiveStorage.isActive(context))
+    val appActive: StateFlow<Boolean> = _appActive.asStateFlow()
+
     init {
         viewModelScope.launch {
             try {
@@ -127,8 +150,18 @@ class TaskViewModel(
                     settingsDataStore.setCategoriesV2Done(true)
                     Log.d(TAG, "One-time category v2 sync completed")
                 }
+                repository.ensureStaticCategory()
             } catch (e: Exception) {
-                Log.e(TAG, "Category v2 sync failed", e)
+                Log.e(TAG, "Category v2 / static sync failed", e)
+            }
+            try {
+                if (!settingsDataStore.repeatDedupDoneFlow.first()) {
+                    RecurrenceHelper.deduplicateRepeatingTasks(context, repository, alarmScheduler)
+                    settingsDataStore.setRepeatDedupDone(true)
+                    updateWidget()
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Repeating task dedup failed", e)
             }
         }
         viewModelScope.launch {
@@ -145,6 +178,49 @@ class TaskViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to sync notificationsMuted", e)
             }
+        }
+        viewModelScope.launch {
+            try {
+                val resolvedActive = if (AppActiveStorage.hasKey(context)) {
+                    val prefActive = AppActiveStorage.isActive(context)
+                    settingsDataStore.setAppActive(prefActive)
+                    prefActive
+                } else {
+                    val dsActive = settingsDataStore.appActiveFlow.first()
+                    AppActiveStorage.setActive(context, dsActive)
+                    dsActive
+                }
+                _appActive.value = resolvedActive
+                AppLifecycleController.publishDynamicShortcut(context, resolvedActive)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to sync appActive", e)
+            }
+        }
+    }
+
+    fun refreshAppActiveFromStorage(): Boolean {
+        val active = AppActiveStorage.isActive(context)
+        _appActive.value = active
+        AppLifecycleController.publishDynamicShortcut(context, active)
+        return active
+    }
+
+    fun shutDownApp() {
+        _appActive.value = false
+        AppActiveStorage.setActive(context, false)
+        viewModelScope.launch {
+            val db = AppDatabase.getDatabase(context, viewModelScope)
+            AppLifecycleController.shutDownApp(context, db, settingsDataStore)
+        }
+    }
+
+    fun activateApp(onSynced: () -> Unit = {}) {
+        _appActive.value = true
+        AppActiveStorage.setActive(context, true)
+        viewModelScope.launch {
+            val db = AppDatabase.getDatabase(context, viewModelScope)
+            AppLifecycleController.activateApp(context, db, settingsDataStore)
+            onSynced()
         }
     }
 
@@ -262,9 +338,9 @@ class TaskViewModel(
         }.timeInMillis
 
         list = when (filter) {
+            "STATIC" -> list.filter { it.isStatic }.sortedByDescending { it.createdDate }
             "TODAY" -> list.filter {
-                val t = if (it.hasTime) it.startTime else it.dueDate
-                t in startOfToday..endOfToday
+                !it.isStatic && RecurrenceHelper.isStoredOnDay(it, Calendar.getInstance())
             }
             "WEEK" -> {
                 calendar.timeInMillis = startOfToday
@@ -273,6 +349,7 @@ class TaskViewModel(
                 calendar.add(Calendar.DAY_OF_YEAR, 7)
                 val endOfWeek = calendar.timeInMillis
                 list.filter {
+                    if (it.isStatic) return@filter false
                     val t = if (it.hasTime) it.startTime else it.dueDate
                     t in startOfWeek until endOfWeek
                 }
@@ -284,16 +361,18 @@ class TaskViewModel(
                 calendar.add(Calendar.MONTH, 1)
                 val endOfMonth = calendar.timeInMillis
                 list.filter {
+                    if (it.isStatic) return@filter false
                     val t = if (it.hasTime) it.startTime else it.dueDate
                     t in startOfMonth until endOfMonth
                 }
             }
             "OVERDUE" -> list.filter {
+                if (it.isStatic) return@filter false
                 val t = if (it.hasTime) it.startTime else it.dueDate
                 !it.isCompleted && t < startOfToday
             }
-            "COMPLETED" -> list.filter { it.isCompleted }
-            else -> list
+            "COMPLETED" -> list.filter { !it.isStatic && it.isCompleted }
+            else -> list.filter { !it.isStatic }
         }
 
         list
@@ -302,10 +381,29 @@ class TaskViewModel(
     // Database Actions
     fun insertTask(task: Task) {
         viewModelScope.launch {
-            val id = repository.insertTask(task)
-            val insertedTask = task.copy(id = id.toInt())
-            val res = alarmScheduler.scheduleAlarm(insertedTask)
-            Log.d(TAG, "insertTask id=${insertedTask.id} scheduleResult=$res")
+            val normalizedTask = if (task.isStatic || DefaultCategories.isReservedCategory(task.categoryName)) {
+                val now = System.currentTimeMillis()
+                task.copy(
+                    isStatic = true,
+                    categoryName = DefaultCategories.STATIC_CATEGORY_NAME,
+                    colorHex = DefaultCategories.STATIC_COLOR_HEX,
+                    hasTime = false,
+                    repeatRule = "NONE",
+                    repeatInterval = 1,
+                    reminderOffsetMinutes = -1,
+                    startTime = 0L,
+                    endTime = 0L,
+                    dueDate = if (task.createdDate > 0L) task.createdDate else now
+                )
+            } else {
+                task
+            }
+            val id = repository.insertTask(normalizedTask)
+            val insertedTask = normalizedTask.copy(id = id.toInt())
+            if (!insertedTask.isStatic) {
+                val res = alarmScheduler.scheduleAlarm(insertedTask)
+                Log.d(TAG, "insertTask id=${insertedTask.id} scheduleResult=$res")
+            }
             updateWidget()
         }
     }
@@ -315,34 +413,54 @@ class TaskViewModel(
             val oldTask = repository.getTaskById(task.id)
             alarmScheduler.cancelAlarm(task)
 
-            val scheduleChanged = oldTask == null ||
-                oldTask.dueDate != task.dueDate ||
-                oldTask.hasTime != task.hasTime ||
-                oldTask.startTime != task.startTime ||
-                oldTask.endTime != task.endTime ||
-                oldTask.reminderOffsetMinutes != task.reminderOffsetMinutes
-
-            val finalTask = task.copy(
-                lastReminderTime = if (scheduleChanged) 0L else task.lastReminderTime,
-                updatedDate = System.currentTimeMillis()
-            )
-            repository.updateTask(finalTask)
-
-            if (!finalTask.isCompleted && !finalTask.isArchived) {
-                val res = alarmScheduler.scheduleAlarm(finalTask)
-                Log.d(
-                    TAG,
-                    "updateTask id=${finalTask.id} scheduleChanged=$scheduleChanged newTrigger=${computeTaskTriggerTimeMillis(finalTask)} result=$res"
+            val isStatic = task.isStatic || DefaultCategories.isReservedCategory(task.categoryName)
+            val normalizedTask = if (isStatic) {
+                task.copy(
+                    isStatic = true,
+                    categoryName = DefaultCategories.STATIC_CATEGORY_NAME,
+                    colorHex = DefaultCategories.STATIC_COLOR_HEX,
+                    hasTime = false,
+                    repeatRule = "NONE",
+                    repeatInterval = 1,
+                    reminderOffsetMinutes = -1,
+                    startTime = 0L,
+                    endTime = 0L,
+                    dueDate = oldTask?.createdDate ?: task.createdDate,
+                    lastReminderTime = 0L,
+                    updatedDate = System.currentTimeMillis()
                 )
             } else {
-                Log.d(TAG, "updateTask id=${finalTask.id} completed/archived -> alarm kept cancelled")
+                val scheduleChanged = oldTask == null ||
+                    oldTask.isStatic != task.isStatic ||
+                    oldTask.dueDate != task.dueDate ||
+                    oldTask.hasTime != task.hasTime ||
+                    oldTask.startTime != task.startTime ||
+                    oldTask.endTime != task.endTime ||
+                    oldTask.reminderOffsetMinutes != task.reminderOffsetMinutes
+                task.copy(
+                    lastReminderTime = if (scheduleChanged) 0L else task.lastReminderTime,
+                    updatedDate = System.currentTimeMillis()
+                )
+            }
+            repository.updateTask(normalizedTask)
+
+            if (!normalizedTask.isStatic && !normalizedTask.isCompleted && !normalizedTask.isArchived) {
+                val res = alarmScheduler.scheduleAlarm(normalizedTask)
+                Log.d(
+                    TAG,
+                    "updateTask id=${normalizedTask.id} newTrigger=${computeTaskTriggerTimeMillis(normalizedTask)} result=$res"
+                )
+            } else {
+                Log.d(TAG, "updateTask id=${normalizedTask.id} static/completed/archived -> alarm kept cancelled")
             }
             updateWidget()
         }
     }
 
     fun postponeTask(task: Task) {
+        if (task.isStatic) return
         viewModelScope.launch {
+            TaskAlarmScheduler.markTaskAnswered(context, task.id)
             alarmScheduler.cancelAlarm(task)
 
             val cal = Calendar.getInstance().apply { timeInMillis = task.dueDate }
@@ -368,6 +486,7 @@ class TaskViewModel(
                 dueDate = newDueDate,
                 startTime = newStartTime,
                 endTime = newEndTime,
+                isCompleted = false,
                 lastReminderTime = 0L,
                 updatedDate = System.currentTimeMillis()
             )
@@ -378,105 +497,72 @@ class TaskViewModel(
     }
 
     fun ignoreTask(task: Task) {
+        if (task.isStatic) return
         viewModelScope.launch {
-            val updated = task.copy(
-                isArchived = true,
-                updatedDate = System.currentTimeMillis()
+            TaskAlarmScheduler.markTaskAnswered(context, task.id)
+            alarmScheduler.cancelAlarm(task)
+            repository.insertHistory(
+                ReminderHistory(
+                    taskId = task.id,
+                    taskTitle = task.title,
+                    actionTaken = "SKIPPED"
+                )
             )
-            repository.updateTask(updated)
-            alarmScheduler.cancelAlarm(updated)
+            if (RecurrenceHelper.isRepeating(task)) {
+                val nextTask = RecurrenceHelper.nextOccurrence(task, System.currentTimeMillis())
+                repository.updateTask(nextTask)
+                alarmScheduler.scheduleAlarm(nextTask)
+            } else {
+                val updated = task.copy(
+                    isArchived = true,
+                    updatedDate = System.currentTimeMillis()
+                )
+                repository.updateTask(updated)
+            }
             updateWidget()
         }
     }
 
     fun toggleTaskCompletion(task: Task) {
+        if (task.isStatic) return
         viewModelScope.launch {
-            val updated = task.copy(
-                isCompleted = !task.isCompleted,
-                updatedDate = System.currentTimeMillis()
-            )
-            repository.updateTask(updated)
-            if (updated.isCompleted) {
-                alarmScheduler.cancelAlarm(updated)
+
+            if (!task.isCompleted) {
+                TaskAlarmScheduler.markTaskAnswered(context, task.id)
+                alarmScheduler.cancelAlarm(task)
                 repository.insertHistory(
                     ReminderHistory(
-                        taskId = updated.id,
-                        taskTitle = updated.title,
+                        taskId = task.id,
+                        taskTitle = task.title,
                         actionTaken = "COMPLETED"
                     )
                 )
-                if (updated.repeatRule != "NONE") {
-                    scheduleNextRecurrence(updated)
+                if (RecurrenceHelper.isRepeating(task)) {
+                    val nextTask = RecurrenceHelper.nextOccurrence(task, System.currentTimeMillis())
+                    repository.updateTask(nextTask)
+                    alarmScheduler.scheduleAlarm(nextTask)
+                } else {
+                    val updated = task.copy(
+                        isCompleted = true,
+                        updatedDate = System.currentTimeMillis()
+                    )
+                    repository.updateTask(updated)
                 }
             } else {
-                alarmScheduler.scheduleAlarm(updated)
+                val reopened = task.copy(
+                    isCompleted = false,
+                    updatedDate = System.currentTimeMillis()
+                )
+                repository.updateTask(reopened)
+                alarmScheduler.scheduleAlarm(reopened)
             }
             updateWidget()
         }
     }
 
-    private suspend fun scheduleNextRecurrence(task: Task) {
-        val calendar = Calendar.getInstance().apply {
-            timeInMillis = task.dueDate
-        }
-        when (task.repeatRule) {
-            "DAILY" -> calendar.add(Calendar.DAY_OF_YEAR, 1)
-            "WEEKDAYS" -> {
-                do {
-                    calendar.add(Calendar.DAY_OF_YEAR, 1)
-                } while (calendar.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY ||
-                    calendar.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
-                )
-            }
-            "WEEKENDS" -> {
-                do {
-                    calendar.add(Calendar.DAY_OF_YEAR, 1)
-                } while (calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SATURDAY &&
-                    calendar.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY
-                )
-            }
-            "WEEKLY" -> calendar.add(Calendar.WEEK_OF_YEAR, 1)
-            "MONTHLY" -> calendar.add(Calendar.MONTH, 1)
-            "YEARLY" -> calendar.add(Calendar.YEAR, 1)
-            "CUSTOM_X_DAYS" -> calendar.add(Calendar.DAY_OF_YEAR, task.repeatInterval)
-        }
-
-        val nextDueDate = calendar.timeInMillis
-        var nextStartTime = task.startTime
-        var nextEndTime = task.endTime
-
-        if (task.hasTime) {
-            val timeCal = Calendar.getInstance().apply {
-                timeInMillis = task.startTime
-            }
-            val hour = timeCal.get(Calendar.HOUR_OF_DAY)
-            val min = timeCal.get(Calendar.MINUTE)
-
-            calendar.set(Calendar.HOUR_OF_DAY, hour)
-            calendar.set(Calendar.MINUTE, min)
-            nextStartTime = calendar.timeInMillis
-
-            val duration = (task.endTime - task.startTime).coerceAtLeast(0L)
-            nextEndTime = if (task.endTime > 0L) nextStartTime + duration else 0L
-        }
-
-        val nextTask = task.copy(
-            id = 0,
-            dueDate = nextDueDate,
-            startTime = nextStartTime,
-            endTime = nextEndTime,
-            isCompleted = false,
-            lastReminderTime = 0L,
-            createdDate = System.currentTimeMillis(),
-            updatedDate = System.currentTimeMillis()
-        )
-
-        val newId = repository.insertTask(nextTask)
-        alarmScheduler.scheduleAlarm(nextTask.copy(id = newId.toInt()))
-    }
-
     fun deleteTask(task: Task) {
         viewModelScope.launch {
+            TaskAlarmScheduler.markTaskAnswered(context, task.id)
             alarmScheduler.cancelAlarm(task)
             repository.deleteTask(task)
             updateWidget()
@@ -493,7 +579,9 @@ class TaskViewModel(
                 updatedDate = System.currentTimeMillis()
             )
             val newId = repository.insertTask(dup)
-            alarmScheduler.scheduleAlarm(dup.copy(id = newId.toInt()))
+            if (!dup.isStatic) {
+                alarmScheduler.scheduleAlarm(dup.copy(id = newId.toInt()))
+            }
             updateWidget()
         }
     }
@@ -541,6 +629,7 @@ class TaskViewModel(
     }
 
     fun deleteCategory(category: Category) {
+        if (DefaultCategories.isReservedCategory(category.name)) return
         viewModelScope.launch {
             repository.deleteCategory(category)
         }

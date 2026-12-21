@@ -50,6 +50,13 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.Tasky.Overlay" />
 
+        <activity
+            android:name=".ui.shortcut.ShortcutActionActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Broadcast Receiver for exact alarm alarms -->
         <receiver
             android:name=".receiver.TaskAlarmReceiver"

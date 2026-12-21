@@ -436,7 +436,13 @@ fun SettingsScreen(
                     TaskyOutlineButton(
                         text = "Send test reminder in 10 seconds",
                         onClick = {
-                            if (viewModel.notificationsMuted.value) {
+                            if (!viewModel.appActive.value) {
+                                Toast.makeText(
+                                    context,
+                                    "Tasky is inactive",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else if (viewModel.notificationsMuted.value) {
                                 Toast.makeText(
                                     context,
                                     "Reminders are muted",

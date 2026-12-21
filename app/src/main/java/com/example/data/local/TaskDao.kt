@@ -29,11 +29,14 @@ interface TaskDao {
     @Delete
     suspend fun deleteTask(task: Task)
 
-    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND isArchived = 0 AND reminderOffsetMinutes >= 0")
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND isArchived = 0 AND isStatic = 0 AND reminderOffsetMinutes >= 0")
     suspend fun getPendingAlarms(): List<Task>
 
-    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND isArchived = 0 AND reminderOffsetMinutes >= 0 ORDER BY CASE WHEN hasTime = 1 THEN startTime ELSE dueDate END ASC")
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND isArchived = 0 AND isStatic = 0 AND reminderOffsetMinutes >= 0 ORDER BY CASE WHEN hasTime = 1 THEN startTime ELSE dueDate END ASC")
     fun getActiveReminderTasksFlow(): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND isArchived = 0 AND isStatic = 0")
+    suspend fun getAllActiveNonStaticTasks(): List<Task>
 
     @Query("SELECT * FROM tasks WHERE title LIKE '%' || :searchQuery || '%' OR description LIKE '%' || :searchQuery || '%' OR notes LIKE '%' || :searchQuery || '%'")
     fun searchTasks(searchQuery: String): Flow<List<Task>>

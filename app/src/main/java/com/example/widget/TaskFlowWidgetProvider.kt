@@ -11,8 +11,10 @@ import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
+import com.example.data.recurrence.RecurrenceHelper
 import com.example.ui.findNextReminder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,12 +77,22 @@ class TaskFlowWidgetProvider : AppWidgetProvider() {
                 }.timeInMillis
 
                 val todayTasks = allTasks.filter {
-                    val taskTime = if (it.hasTime) it.startTime else it.dueDate
-                    taskTime in todayStart..todayEnd && !it.isArchived
+                    !it.isStatic && !it.isArchived && RecurrenceHelper.isStoredOnDay(it, Calendar.getInstance())
                 }
+                val repeatingIds = allTasks.filter { RecurrenceHelper.isRepeating(it) }.map { it.id }.toSet()
+                val historyTodayDone = db.reminderHistoryDao().getAllHistoryList()
+                    .filter {
+                        it.actionTaken == "COMPLETED" &&
+                            it.triggeredTime in todayStart..todayEnd &&
+                            it.taskId in repeatingIds
+                    }
+                    .map { it.taskId }
+                    .toSet()
+                    .size
 
-                val total = todayTasks.size
-                val completed = todayTasks.count { it.isCompleted }
+                val completed = todayTasks.count { !RecurrenceHelper.isRepeating(it) && it.isCompleted } + historyTodayDone
+                val pending = todayTasks.count { !it.isCompleted }
+                val total = completed + pending
 
                 val progressText = if (total == 0) {
                     context.getString(R.string.no_reminders_calm)
@@ -89,13 +101,16 @@ class TaskFlowWidgetProvider : AppWidgetProvider() {
                 }
                 views.setTextViewText(R.id.widget_progress, progressText)
 
-                // Next upcoming alarm (snooze-aware, excludes completed, archived, and tasks past endTime)
+                // Next upcoming alarm (snooze-aware, repeating-aware, excludes static/completed/archived)
                 val currentTime = System.currentTimeMillis()
                 val snoozes = SnoozeStorage.getAllSnoozes(context)
                 val nextInfo = findNextReminder(allTasks, snoozes, currentTime)
 
+                val isActive = AppActiveStorage.isActive(context)
                 val isMuted = MuteStorage.isMuted(context)
-                val nextReminderText = if (isMuted) {
+                val nextReminderText = if (!isActive) {
+                    "Tasky is inactive"
+                } else if (isMuted) {
                     "Reminders muted"
                 } else if (nextInfo != null) {
                     val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())

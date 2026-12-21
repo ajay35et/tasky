@@ -17,6 +17,7 @@ data class Task(
     val categoryName: String = "Personal",
     val isCompleted: Boolean = false,
     val isArchived: Boolean = false,
+    val isStatic: Boolean = false,
     val colorHex: String = "#4CAF50",
     val repeatRule: String = "NONE", // NONE, DAILY, WEEKDAYS, WEEKENDS, WEEKLY, MONTHLY, YEARLY, CUSTOM_X_DAYS
     val repeatInterval: Int = 1,

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -48,6 +49,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.example.data.local.AppDatabase
+import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.SettingsDataStore
 import com.example.data.repository.TaskRepository
 import com.example.data.update.AppUpdateNotificationHelper
@@ -65,6 +67,8 @@ import com.example.ui.legacy.LegacyTaskFlowNavHost
 import com.example.ui.theme.LocalTaskyColors
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.PastelYellow
+import com.example.ui.theme.TaskyInactiveDialog
+import com.example.util.AppLifecycleController
 
 private const val USE_LEGACY_UI = false
 
@@ -94,6 +98,8 @@ class MainActivity : ComponentActivity() {
     private var splashFinished by mutableStateOf(false)
     private var showStartupPermissionDialog by mutableStateOf(false)
     private var permissionDialogDismissedThisSession by mutableStateOf(false)
+    private var inactiveDialogDismissedThisSession by mutableStateOf(false)
+    private var suppressInactiveDialogForLaunch by mutableStateOf(false)
     private var notificationPromptAttempted by mutableStateOf(false)
     private var openedFromUpdateNotification by mutableStateOf(false)
     private var pendingNotificationRelease by mutableStateOf<Pair<GitHubReleaseVersion, Boolean>?>(null)
@@ -143,12 +149,15 @@ class MainActivity : ComponentActivity() {
         pendingNotificationRelease = AppUpdateNotificationHelper.extractReleaseFromIntent(intent)
 
         viewModel.syncUpdateSchedule()
+        suppressInactiveDialogForLaunch = AppActiveStorage.consumeSuppressInactiveDialogOnce(applicationContext)
+        AppLifecycleController.publishDynamicShortcut(applicationContext, viewModel.appActive.value)
         refreshPermissionStates()
 
         setContent {
             val appTheme by viewModel.theme.collectAsState()
             val accentHex by viewModel.accentColor.collectAsState()
             val updateUiState by viewModel.updateUiState.collectAsState()
+            val appActive by viewModel.appActive.collectAsState()
 
             LaunchedEffect(Unit) {
                 firstComposeFrameReady = true
@@ -211,7 +220,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (splashFinished && showStartupPermissionDialog) {
+                val showPermissionNow = splashFinished && showStartupPermissionDialog
+                val showInactiveNow = splashFinished &&
+                    !showPermissionNow &&
+                    !appActive &&
+                    !inactiveDialogDismissedThisSession &&
+                    !suppressInactiveDialogForLaunch
+
+                if (showPermissionNow) {
                     StartupPermissionsDialog(
                         state = permissionState,
                         onRequestNotifications = { requestNotificationsPermission() },
@@ -223,10 +239,28 @@ class MainActivity : ComponentActivity() {
                             showStartupPermissionDialog = false
                         }
                     )
+                } else if (showInactiveNow) {
+                    TaskyInactiveDialog(
+                        onActivate = {
+                            inactiveDialogDismissedThisSession = false
+                            viewModel.activateApp {
+                                runOnUiThread {
+                                    Toast.makeText(
+                                        applicationContext,
+                                        "Tasky is active - reminders synced",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        onLater = {
+                            inactiveDialogDismissedThisSession = true
+                        }
+                    )
                 }
 
                 val availableState = updateUiState as? UpdateUiState.Available
-                if (splashFinished && availableState != null && !showStartupPermissionDialog) {
+                if (splashFinished && availableState != null && !showPermissionNow && !showInactiveNow) {
                     AppUpdateDialog(
                         release = availableState.release,
                         isBetaChannel = availableState.isBetaChannel,
@@ -249,9 +283,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Reset session dismissal so returning from background prompts again while Tasky is inactive
+        inactiveDialogDismissedThisSession = false
+        suppressInactiveDialogForLaunch = false
+    }
+
     override fun onResume() {
         super.onResume()
         refreshPermissionStates()
+        if (::viewModel.isInitialized) {
+            if (AppActiveStorage.consumeSuppressInactiveDialogOnce(applicationContext)) {
+                suppressInactiveDialogForLaunch = true
+            }
+            viewModel.refreshAppActiveFromStorage()
+        }
         if (isFirstResume) {
             isFirstResume = false
         } else if (::viewModel.isInitialized) {

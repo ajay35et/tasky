@@ -41,7 +41,7 @@ class Converters {
     }
 }
 
-@Database(entities = [Task::class, Category::class, ReminderHistory::class], version = 2, exportSchema = false)
+@Database(entities = [Task::class, Category::class, ReminderHistory::class], version = 3, exportSchema = false)
 @androidx.room.TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
@@ -63,6 +63,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE tasks ADD COLUMN isStatic INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "INSERT OR IGNORE INTO categories (name, colorHex, iconName) VALUES ('Static', '#607D8B', 'push_pin')"
+                )
+            }
+        }
+
         fun getDatabase(context: Context, scope: CoroutineScope): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -70,7 +81,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "taskflow_database"
                 )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(DatabaseCallback())
                 .build()
                 INSTANCE = instance

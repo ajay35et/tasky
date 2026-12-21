@@ -16,9 +16,20 @@ data class Category(
 )
 
 object DefaultCategories {
+    const val STATIC_CATEGORY_NAME = "Static"
+    const val STATIC_COLOR_HEX = "#607D8B"
+    const val STATIC_ICON_NAME = "push_pin"
+
     val removedNames = listOf("Medicine", "Gaming", "medicine", "gaming", "Drink", "drink")
 
+    val staticCategory = Category(
+        name = STATIC_CATEGORY_NAME,
+        colorHex = STATIC_COLOR_HEX,
+        iconName = STATIC_ICON_NAME
+    )
+
     val list = listOf(
+        staticCategory,
         Category(name = "Personal", colorHex = "#4CAF50", iconName = "person"),
         Category(name = "Work", colorHex = "#FF9800", iconName = "work"),
         Category(name = "Study", colorHex = "#2196F3", iconName = "school"),
@@ -33,6 +44,10 @@ object DefaultCategories {
         Category(name = "Video", colorHex = "#FF1744", iconName = "play_circle")
     )
 
+    fun isReservedCategory(name: String): Boolean {
+        return name.trim().equals(STATIC_CATEGORY_NAME, ignoreCase = true)
+    }
+
     private val orderMap: Map<String, Int> = list
         .mapIndexed { index, cat -> cat.name.lowercase() to index }
         .toMap()
@@ -42,7 +57,7 @@ object DefaultCategories {
             .distinctBy { it.name.trim().lowercase() }
             .sortedWith(
                 compareBy<Category>(
-                    { orderMap[it.name.trim().lowercase()] ?: Int.MAX_VALUE },
+                    { if (isReservedCategory(it.name)) -1 else (orderMap[it.name.trim().lowercase()] ?: Int.MAX_VALUE) },
                     { it.id }
                 )
             )
