@@ -31,6 +31,7 @@ class SettingsDataStore(private val context: Context) {
         val NOTIFICATIONS_MUTED_KEY = booleanPreferencesKey("notifications_muted")
         val APP_ACTIVE_KEY = booleanPreferencesKey("app_active")
         val REPEAT_DEDUP_DONE_KEY = booleanPreferencesKey("repeat_dedup_done")
+        val LAST_AUTO_BACKUP_TIME_KEY = longPreferencesKey("last_auto_backup_time_millis")
     }
 
     val themeFlow: Flow<String> = context.dataStore.data.map { preferences ->
@@ -107,6 +108,10 @@ class SettingsDataStore(private val context: Context) {
 
     val repeatDedupDoneFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[REPEAT_DEDUP_DONE_KEY] ?: false
+    }
+
+    val lastAutoBackupTimeMillisFlow: Flow<Long> = context.dataStore.data.map { preferences ->
+        preferences[LAST_AUTO_BACKUP_TIME_KEY] ?: 0L
     }
 
     suspend fun setTheme(theme: String) {
@@ -220,6 +225,12 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setRepeatDedupDone(done: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[REPEAT_DEDUP_DONE_KEY] = done
+        }
+    }
+
+    suspend fun setLastAutoBackupTimeMillis(timestampMillis: Long) {
+        context.dataStore.edit { preferences ->
+            preferences[LAST_AUTO_BACKUP_TIME_KEY] = timestampMillis
         }
     }
 }

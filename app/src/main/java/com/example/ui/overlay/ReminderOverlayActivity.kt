@@ -1,15 +1,24 @@
 package com.example.ui.overlay
 
 import android.app.KeyguardManager
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.drawable.ColorDrawable
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,6 +56,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,9 +74,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,16 +99,22 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.MuteStorage
 import com.example.data.preference.SnoozeStorage
@@ -118,13 +136,14 @@ import com.example.ui.theme.TaskyMutedDark
 import com.example.ui.theme.TaskyOutlineDark
 import com.example.ui.theme.TaskyPurple
 import com.example.ui.theme.TaskyPurpleLight
-import com.example.ui.theme.TaskyScreenBgDark
 import com.example.ui.theme.rememberAnimationsEnabled
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.random.Random
 
 data class OverlayReminderPayload(
     val taskId: Int,
@@ -147,12 +166,23 @@ private enum class OverlayActionState {
 
 class ReminderOverlayActivity : ComponentActivity() {
 
+    companion object {
+        private const val TAG = "ReminderOverlayActivity"
+        internal const val BURN_IN_SHIFT_INTERVAL_MS = 60_000L
+        internal const val INACTIVITY_TIMEOUT_MS = 60_000L
+    }
+
     private val reminderQueue = mutableStateListOf<OverlayReminderPayload>()
+    private var isLockedOrScreenOff by mutableStateOf(false)
+    private var mediaPlayer: MediaPlayer? = null
+    private var vibrator: Vibrator? = null
+    private var fadeOutJob: Job? = null
 
     private val closeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == TaskAlarmScheduler.ACTION_CLOSE_OVERLAY) {
                 if (intent.getBooleanExtra(TaskAlarmScheduler.EXTRA_CLOSE_ALL, false)) {
+                    stopAlarmFeedback(fadeOut = false)
                     reminderQueue.clear()
                     finish()
                     return
@@ -161,6 +191,7 @@ class ReminderOverlayActivity : ComponentActivity() {
                 if (closeTaskId != -1) {
                     reminderQueue.removeAll { it.taskId == closeTaskId }
                     if (reminderQueue.isEmpty()) {
+                        stopAlarmFeedback(fadeOut = false)
                         finish()
                     }
                 }
@@ -174,8 +205,12 @@ class ReminderOverlayActivity : ComponentActivity() {
             finish()
             return
         }
-        enableEdgeToEdge()
-        configureLockScreenWindow()
+        isLockedOrScreenOff = isDeviceLockedOrScreenOff()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
+        )
+        configureLockScreenWindow(isLockedOrScreenOff)
         window.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
@@ -194,6 +229,10 @@ class ReminderOverlayActivity : ComponentActivity() {
             }
         }
 
+        if (reminderQueue.isNotEmpty()) {
+            startAlarmFeedback(intent)
+        }
+
         setContent {
             MyApplicationTheme(theme = "DARK") {
                 val activeReminder = reminderQueue.firstOrNull()
@@ -204,13 +243,16 @@ class ReminderOverlayActivity : ComponentActivity() {
                     ReminderOverlayScreen(
                         reminder = activeReminder,
                         queuedExtraCount = queuedExtraCount,
+                        isLockedOrScreenOff = isLockedOrScreenOff,
                         onComplete = { payload ->
+                            stopAlarmFeedback(fadeOut = false)
                             NotificationManagerCompat.from(this).cancel(payload.taskId)
                             TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
                             TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
                             sendReceiverAction(TaskAlarmReceiver.ACTION_COMPLETE, payload.taskId)
                         },
                         onSnooze = { payload ->
+                            stopAlarmFeedback(fadeOut = false)
                             NotificationManagerCompat.from(this).cancel(payload.taskId)
                             TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
                             TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
@@ -221,12 +263,14 @@ class ReminderOverlayActivity : ComponentActivity() {
                             )
                         },
                         onIgnore = { payload ->
+                            stopAlarmFeedback(fadeOut = false)
                             NotificationManagerCompat.from(this).cancel(payload.taskId)
                             TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
                             TaskAlarmScheduler.markTaskAnswered(this, payload.taskId)
                             sendReceiverAction(TaskAlarmReceiver.ACTION_IGNORE, payload.taskId)
                         },
                         onExpiredEndTime = { payload ->
+                            stopAlarmFeedback(fadeOut = false)
                             SnoozeStorage.clearSnooze(this, payload.taskId)
                             SnoozeStorage.clearAttemptCount(this, payload.taskId)
                             TaskAlarmScheduler.cancelTaskNotification(this, payload.taskId)
@@ -241,12 +285,17 @@ class ReminderOverlayActivity : ComponentActivity() {
                                 reminderQueue.removeAt(0)
                             }
                             if (reminderQueue.isEmpty()) {
+                                stopAlarmFeedback(fadeOut = false)
                                 finish()
                             }
                         },
                         onDismissAll = {
+                            stopAlarmFeedback(fadeOut = false)
                             reminderQueue.clear()
                             finish()
+                        },
+                        onInactivityTimeout = { payload ->
+                            handleInactivityTimeout(payload)
                         }
                     )
                 }
@@ -255,6 +304,7 @@ class ReminderOverlayActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopAlarmFeedback(fadeOut = false)
         try {
             unregisterReceiver(closeReceiver)
         } catch (_: Exception) {
@@ -265,12 +315,14 @@ class ReminderOverlayActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (!AppActiveStorage.isActive(this) || MuteStorage.isMuted(this)) {
+            stopAlarmFeedback(fadeOut = false)
             reminderQueue.clear()
             finish()
             return
         }
         setIntent(intent)
-        configureLockScreenWindow()
+        isLockedOrScreenOff = isDeviceLockedOrScreenOff()
+        configureLockScreenWindow(isLockedOrScreenOff)
         extractPayload(intent)?.let { payload ->
             if (payload.endTimeMillis > 0L && System.currentTimeMillis() > payload.endTimeMillis) {
                 return@let
@@ -281,6 +333,7 @@ class ReminderOverlayActivity : ComponentActivity() {
             } else {
                 reminderQueue[existingIdx] = payload
             }
+            startAlarmFeedback(intent)
         }
     }
 
@@ -318,21 +371,180 @@ class ReminderOverlayActivity : ComponentActivity() {
         sendBroadcast(intent)
     }
 
+    private fun isDeviceLockedOrScreenOff(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return (km?.isKeyguardLocked == true) || (pm?.isInteractive == false)
+    }
+
+    private fun startAlarmFeedback(intent: Intent?) {
+        // Always respect DND / silent mode live so the overlay stays completely silent when active.
+        val dndActive = TaskAlarmReceiver.isDndOrSilentActive(this)
+        if (dndActive || MuteStorage.isMuted(this)) {
+            Log.d(TAG, "DND or silent/mute is active; showing overlay completely silently")
+            stopAlarmFeedback(fadeOut = false)
+            return
+        }
+
+        val soundPref = intent?.getStringExtra("TASK_SOUND") ?: "DEFAULT"
+        val shouldVibrate = intent?.getBooleanExtra("VIBRATE", true) ?: true
+
+        stopAlarmFeedback(fadeOut = false)
+
+        if (shouldVibrate) {
+            try {
+                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                vibrator = vib
+                val pattern = longArrayOf(0, 500, 400, 500, 900)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib?.vibrate(pattern, 0)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not start overlay vibration", e)
+            }
+        }
+
+        // Loop audio in the overlay only for continuous alarm/ringtone reminders; default chimes play once via notification.
+        val shouldLoopAudio = soundPref == "ALARM" || soundPref == "RINGTONE"
+        if (shouldLoopAudio) {
+            val uri = when (soundPref) {
+                "ALARM" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                "RINGTONE" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                else -> null
+            } ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+
+            if (uri != null) {
+                try {
+                    val isAlarm = soundPref == "ALARM"
+                    mediaPlayer = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .setUsage(
+                                    if (isAlarm) AudioAttributes.USAGE_ALARM
+                                    else AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                                )
+                                .build()
+                        )
+                        setDataSource(this@ReminderOverlayActivity, uri)
+                        isLooping = true
+                        prepare()
+                        start()
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not start overlay alarm audio", e)
+                    releaseMediaPlayer()
+                }
+            }
+        }
+    }
+
+    private fun stopAlarmFeedback(fadeOut: Boolean, onComplete: (() -> Unit)? = null) {
+        try {
+            vibrator?.cancel()
+        } catch (_: Exception) {
+        }
+        vibrator = null
+
+        fadeOutJob?.cancel()
+        fadeOutJob = null
+
+        val mp = mediaPlayer
+        if (mp == null) {
+            onComplete?.invoke()
+            return
+        }
+
+        if (fadeOut) {
+            fadeOutJob = lifecycleScope.launch {
+                try {
+                    val steps = 6
+                    for (i in steps downTo 0) {
+                        val vol = i.toFloat() / steps
+                        mp.setVolume(vol, vol)
+                        delay(50L)
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    releaseMediaPlayer()
+                    onComplete?.invoke()
+                }
+            }
+        } else {
+            releaseMediaPlayer()
+            onComplete?.invoke()
+        }
+    }
+
+    private fun releaseMediaPlayer() {
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
+    }
+
+    private fun handleInactivityTimeout(payload: OverlayReminderPayload) {
+        Log.d(TAG, "60s lock-screen inactivity timeout reached for taskId=${payload.taskId}")
+        stopAlarmFeedback(fadeOut = true) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!TaskAlarmScheduler.wasRecentlyAnswered(this, payload.taskId)) {
+                TaskAlarmReceiver.postSilentNotification(
+                    context = this,
+                    taskId = payload.taskId,
+                    title = payload.title,
+                    category = payload.category,
+                    endTime = payload.endTimeMillis
+                )
+            }
+            reminderQueue.clear()
+            finish()
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun configureLockScreenWindow() {
+    private fun configureLockScreenWindow(lockedOrScreenOff: Boolean) {
+        window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
+
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
-            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            km?.requestDismissKeyguard(this, null)
         } else {
             window.addFlags(
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                    WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
             )
         }
+
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val lp = window.attributes
+        lp.dimAmount = 0f
+        lp.screenBrightness = if (lockedOrScreenOff) {
+            0.15f
+        } else {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        window.attributes = lp
     }
 }
 
@@ -397,18 +609,21 @@ private fun OverlayStaggerItem(
 private fun ReminderOverlayScreen(
     reminder: OverlayReminderPayload,
     queuedExtraCount: Int,
+    isLockedOrScreenOff: Boolean,
     onComplete: (OverlayReminderPayload) -> Unit,
     onSnooze: (OverlayReminderPayload) -> Unit,
     onIgnore: (OverlayReminderPayload) -> Unit,
     onExpiredEndTime: (OverlayReminderPayload) -> Unit,
     onFinishedStep: () -> Unit,
-    onDismissAll: () -> Unit
+    onDismissAll: () -> Unit,
+    onInactivityTimeout: (OverlayReminderPayload) -> Unit
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val hasKnownCat = remember(reminder.category) { isKnownCategory(reminder.category) }
     val categoryColor = remember(reminder.category) { categoryColorFor(reminder.category) }
-    val isFullScreenStage = reminder.attemptCount >= 2
+    val isFullScreenStage = !isLockedOrScreenOff && reminder.attemptCount >= 2
 
     val stateKey = remember(reminder.taskId, reminder.attemptCount, reminder.triggerInstanceId) {
         "${reminder.taskId}_${reminder.attemptCount}_${reminder.triggerInstanceId}"
@@ -416,6 +631,23 @@ private fun ReminderOverlayScreen(
 
     var actionState by remember(stateKey) { mutableStateOf(OverlayActionState.IDLE) }
     var nowMillis by remember(stateKey) { mutableLongStateOf(System.currentTimeMillis()) }
+    var interactionCounter by remember(stateKey) { mutableIntStateOf(0) }
+    var burnInOffsetX by remember(stateKey) { mutableStateOf(0.dp) }
+    var burnInOffsetY by remember(stateKey) { mutableStateOf(0.dp) }
+
+    // AMOLED burn-in protection: subtly shift card offset by -4..+4 dp every 60 seconds while locked
+    LaunchedEffect(stateKey, isLockedOrScreenOff) {
+        if (isLockedOrScreenOff) {
+            while (true) {
+                delay(ReminderOverlayActivity.BURN_IN_SHIFT_INTERVAL_MS)
+                burnInOffsetX = Random.nextInt(-4, 5).dp
+                burnInOffsetY = Random.nextInt(-4, 5).dp
+            }
+        } else {
+            burnInOffsetX = 0.dp
+            burnInOffsetY = 0.dp
+        }
+    }
 
     // Auto-close overlay right when endTime passes, and refresh snooze eligibility
     LaunchedEffect(stateKey, reminder.endTimeMillis) {
@@ -450,6 +682,20 @@ private fun ReminderOverlayScreen(
             scrimAlpha.animateTo(1f, tween(200))
         } else {
             scrimAlpha.snapTo(1f)
+        }
+    }
+
+    // 60-second inactivity auto-timeout while locked so the AMOLED screen turns back off
+    LaunchedEffect(stateKey, isLockedOrScreenOff, interactionCounter) {
+        if (isLockedOrScreenOff && actionState == OverlayActionState.IDLE) {
+            delay(ReminderOverlayActivity.INACTIVITY_TIMEOUT_MS)
+            if (actionState == OverlayActionState.IDLE) {
+                actionState = OverlayActionState.DISMISSING
+                if (animationsEnabled) {
+                    contentAlpha.animateTo(0f, tween(250))
+                }
+                onInactivityTimeout(reminder)
+            }
         }
     }
 
@@ -592,13 +838,20 @@ private fun ReminderOverlayScreen(
     }
 
     if (!isFullScreenStage) {
-        // STAGE 1 (Attempt #1): Compact centered floating card with generous margins on all sides.
-        // Shows ONLY: 1) Icon, 2) Task name/title, 3) Action buttons (Done & Snooze).
+        // STAGE 1 / Lock-screen AMOLED mode: Centered compact floating card on pure black #000000.
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color(0xFF000000))
+                .pointerInput(stateKey) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            interactionCounter++
+                        }
+                    }
+                }
                 .graphicsLayer { alpha = scrimAlpha.value }
-                .background(Color(0x99100F1A))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -612,7 +865,7 @@ private fun ReminderOverlayScreen(
                 color = TaskyCardDark,
                 border = BorderStroke(1.dp, categoryColor.copy(alpha = 0.36f)),
                 tonalElevation = 8.dp,
-                shadowElevation = 24.dp,
+                shadowElevation = if (isLockedOrScreenOff) 0.dp else 24.dp,
                 modifier = Modifier
                     .statusBarsPadding()
                     .navigationBarsPadding()
@@ -620,6 +873,12 @@ private fun ReminderOverlayScreen(
                     .fillMaxWidth()
                     .widthIn(max = 360.dp)
                     .wrapContentHeight()
+                    .offset {
+                        IntOffset(
+                            x = with(density) { burnInOffsetX.roundToPx() },
+                            y = with(density) { burnInOffsetY.roundToPx() }
+                        )
+                    }
                     .graphicsLayer {
                         alpha = contentAlpha.value
                         translationY = contentSlideY.value
@@ -723,6 +982,27 @@ private fun ReminderOverlayScreen(
                                         onClick = { triggerSnooze() }
                                     )
                                 }
+
+                                if (isLockedOrScreenOff) {
+                                    TextButton(
+                                        onClick = { dismissOverlayOnly() },
+                                        enabled = actionState == OverlayActionState.IDLE,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .semantics { contentDescription = "Dismiss reminder overlay" }
+                                            .testTag("overlay_dismiss_button")
+                                    ) {
+                                        Text(
+                                            text = "Dismiss",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = TaskyMutedDark,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -730,13 +1010,20 @@ private fun ReminderOverlayScreen(
             }
         }
     } else {
-        // STAGE 2+ (Attempt #2+ / After Snooze): Full Screen MATCH_PARENT mode so the user cannot miss it.
-        // Clean content: prominent Icon, Task title, and clear Action buttons.
+        // STAGE 2+ (Attempt #2+ / After Snooze, unlocked): Full Screen MATCH_PARENT mode on pure black.
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color(0xFF000000))
+                .pointerInput(stateKey) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                            interactionCounter++
+                        }
+                    }
+                }
                 .graphicsLayer { alpha = scrimAlpha.value }
-                .background(TaskyScreenBgDark)
                 .testTag("overlay_fullscreen_root"),
             contentAlignment = Alignment.Center
         ) {

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,6 +42,7 @@ import com.example.BuildConfig
 import com.example.data.backup.BackupManager
 import com.example.data.backup.ExportBackupResult
 import com.example.data.backup.ImportBackupResult
+import com.example.data.preference.SettingsDataStore
 import com.example.ui.TaskViewModel
 import com.example.ui.UpdateUiState
 import com.example.ui.components.checkReminderHealth
@@ -73,6 +75,8 @@ fun SettingsScreen(
     val lastUpdateCheckTime by viewModel.lastUpdateCheckTime.collectAsState()
     val updateUiState by viewModel.updateUiState.collectAsState()
     val backupInProgress by viewModel.backupInProgress.collectAsState()
+    val settingsDataStore = remember(context) { SettingsDataStore(context.applicationContext) }
+    val lastAutoBackupTimeMillis by settingsDataStore.lastAutoBackupTimeMillisFlow.collectAsState(initial = 0L)
 
     val accentColor = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
@@ -403,6 +407,66 @@ fun SettingsScreen(
                                 .testTag("import_backup_button")
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = taskyColors.divider)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val autoBackupFile = remember(context, lastAutoBackupTimeMillis) {
+                        BackupManager.getAutoBackupFile(context)
+                    }
+                    val autoBackupExists = autoBackupFile.exists()
+                    val lastAutoBackupLabel = remember(lastAutoBackupTimeMillis, autoBackupExists) {
+                        if (lastAutoBackupTimeMillis <= 0L || !autoBackupExists) {
+                            "Last auto-backup: Not created yet"
+                        } else {
+                            val daysAgo = ((System.currentTimeMillis() - lastAutoBackupTimeMillis) /
+                                (24L * 60 * 60 * 1000L)).coerceAtLeast(0L)
+                            val dateStr = DateFormat.getDateInstance(DateFormat.MEDIUM)
+                                .format(Date(lastAutoBackupTimeMillis))
+                            val agoLabel = when (daysAgo) {
+                                0L -> "Today"
+                                1L -> "1 day ago"
+                                else -> "$daysAgo days ago"
+                            }
+                            "Last auto-backup: $dateStr ($agoLabel)"
+                        }
+                    }
+
+                    Text(
+                        text = lastAutoBackupLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = taskyColors.muted,
+                        modifier = Modifier.testTag("auto_backup_status_text")
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TaskyOutlineButton(
+                        text = "Restore Auto-Backup",
+                        enabled = !backupInProgress && autoBackupExists,
+                        onClick = {
+                            val file = BackupManager.getAutoBackupFile(context)
+                            if (!file.exists()) {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("No auto-backup file found.")
+                                }
+                            } else {
+                                viewModel.importEncryptedBackup(Uri.fromFile(file)) { result ->
+                                    val message = when (result) {
+                                        is ImportBackupResult.Success -> {
+                                            val taskNoun = if (result.importedTaskCount == 1) "task" else "tasks"
+                                            val dupNoun = if (result.skippedDuplicateTaskCount == 1) "duplicate" else "duplicates"
+                                            "Restored ${result.importedTaskCount} new $taskNoun (${result.skippedDuplicateTaskCount} $dupNoun skipped)"
+                                        }
+                                        is ImportBackupResult.Error -> result.message
+                                    }
+                                    coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("restore_auto_backup_button")
+                    )
                 }
             }
 

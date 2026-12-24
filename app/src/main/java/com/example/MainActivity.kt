@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -48,11 +49,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.example.data.backup.BackupManager
 import com.example.data.local.AppDatabase
 import com.example.data.preference.AppActiveStorage
 import com.example.data.preference.SettingsDataStore
 import com.example.data.repository.TaskRepository
 import com.example.data.update.AppUpdateNotificationHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.io.File
 import com.example.data.update.GitHubReleaseVersion
 import com.example.ui.TaskFlowNavHost
 import com.example.ui.TaskViewModel
@@ -152,6 +157,18 @@ class MainActivity : ComponentActivity() {
         suppressInactiveDialogForLaunch = AppActiveStorage.consumeSuppressInactiveDialogOnce(applicationContext)
         AppLifecycleController.publishDynamicShortcut(applicationContext, viewModel.appActive.value)
         refreshPermissionStates()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            cleanupOldUpdateApks()
+            try {
+                BackupManager.createRollingAutoBackupIfDue(
+                    context = applicationContext,
+                    database = database,
+                    settingsDataStore = settingsDataStore
+                )
+            } catch (_: Exception) {
+            }
+        }
 
         setContent {
             val appTheme by viewModel.theme.collectAsState()
@@ -415,6 +432,21 @@ class MainActivity : ComponentActivity() {
             }
         } else {
             openBatteryOptimizationSettings(this)
+        }
+    }
+
+    private fun cleanupOldUpdateApks() {
+        val candidates = listOfNotNull(
+            File(cacheDir, "updates/tasky-update.apk"),
+            getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "tasky-update.apk") }
+        )
+        for (apkFile in candidates) {
+            try {
+                if (apkFile.exists()) {
+                    apkFile.delete()
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 }

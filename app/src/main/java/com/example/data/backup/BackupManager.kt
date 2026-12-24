@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -44,6 +46,17 @@ object BackupManager {
     const val APP_ID = "tasky"
     const val SCHEMA_VERSION = 1
     const val INVALID_BACKUP_MESSAGE = "Invalid or unsupported Tasky backup file"
+    const val AUTO_BACKUP_DIR_NAME = "auto_backups"
+    const val AUTO_BACKUP_FILE_NAME = "tasky_auto_backup.tasky"
+    private const val AUTO_BACKUP_TEMP_FILE_NAME = "tasky_auto_backup.tmp"
+    const val WEEKLY_AUTO_BACKUP_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000L
+
+    private data class EncryptedBackupSnapshot(
+        val encryptedBytes: ByteArray,
+        val taskCount: Int,
+        val categoryCount: Int,
+        val historyCount: Int
+    )
 
     private val MAGIC_HEADER = "TSKY1".toByteArray(Charsets.US_ASCII)
     private const val IV_LENGTH_BYTES = 12
@@ -91,6 +104,190 @@ object BackupManager {
         return "tasky_backup_${formatter.format(Date(timestampMillis))}.tasky"
     }
 
+    fun getAutoBackupDir(context: Context): File =
+        File(context.filesDir, AUTO_BACKUP_DIR_NAME)
+
+    fun getAutoBackupFile(context: Context): File =
+        File(getAutoBackupDir(context), AUTO_BACKUP_FILE_NAME)
+
+    private suspend fun buildEncryptedBackupSnapshot(
+        context: Context,
+        database: AppDatabase,
+        settingsDataStore: SettingsDataStore,
+        exportedAtMillis: Long = System.currentTimeMillis()
+    ): EncryptedBackupSnapshot {
+        val allTasks = database.taskDao().getAllTasksForBackup()
+        val allCategories = com.example.data.model.DefaultCategories.sortCategories(
+            database.categoryDao().getAllCategoriesList()
+        )
+        val allHistory = database.reminderHistoryDao().getAllHistoryList()
+        val snoozeMap = SnoozeStorage.getAllSnoozes(context)
+
+        val snoozeEntries = snoozeMap.entries.map { (taskId, snoozeTime) ->
+            BackupSnoozeEntry(
+                taskId = taskId,
+                snoozeTimeMillis = snoozeTime,
+                attemptCount = SnoozeStorage.getAttemptCount(context, taskId).coerceAtLeast(1)
+            )
+        }
+
+        val prefs = BackupPreferences(
+            theme = settingsDataStore.themeFlow.first(),
+            accentColor = settingsDataStore.accentColorFlow.first(),
+            vibrationEnabled = settingsDataStore.vibrationFlow.first(),
+            sound = settingsDataStore.soundFlow.first(),
+            defaultReminderOffset = settingsDataStore.defaultReminderOffsetFlow.first(),
+            biometricLock = settingsDataStore.biometricLockFlow.first(),
+            firstDayOfWeek = settingsDataStore.firstDayOfWeekFlow.first(),
+            timeFormat24h = settingsDataStore.timeFormat24hFlow.first(),
+            username = settingsDataStore.usernameFlow.first(),
+            betaTesterEnabled = settingsDataStore.betaTesterFlow.first(),
+            autoUpdateNotificationsEnabled = settingsDataStore.autoUpdateNotificationsFlow.first()
+        )
+
+        val payload = TaskyBackupPayload(
+            schemaVersion = SCHEMA_VERSION,
+            appId = APP_ID,
+            exportedAt = exportedAtMillis,
+            tasks = allTasks.map { task ->
+                BackupTask(
+                    id = task.id,
+                    title = task.title,
+                    description = task.description,
+                    notes = task.notes,
+                    dueDate = task.dueDate,
+                    hasTime = task.hasTime,
+                    startTime = task.startTime,
+                    endTime = task.endTime,
+                    priority = task.priority,
+                    categoryName = task.categoryName,
+                    isCompleted = task.isCompleted,
+                    isArchived = task.isArchived,
+                    isStatic = task.isStatic,
+                    colorHex = task.colorHex,
+                    repeatRule = task.repeatRule,
+                    repeatInterval = task.repeatInterval,
+                    reminderOffsetMinutes = task.reminderOffsetMinutes,
+                    lastReminderTime = task.lastReminderTime,
+                    vibrationEnabled = task.vibrationEnabled,
+                    customSound = task.customSound,
+                    checklistJson = task.checklistJson,
+                    createdDate = task.createdDate,
+                    updatedDate = task.updatedDate
+                )
+            },
+            categories = allCategories.map { cat ->
+                BackupCategory(
+                    id = cat.id,
+                    name = cat.name,
+                    colorHex = cat.colorHex,
+                    iconName = cat.iconName
+                )
+            },
+            reminderHistory = allHistory.map { h ->
+                BackupHistory(
+                    id = h.id,
+                    taskId = h.taskId,
+                    taskTitle = h.taskTitle,
+                    triggeredTime = h.triggeredTime,
+                    actionTaken = h.actionTaken
+                )
+            },
+            snoozes = snoozeEntries,
+            preferences = prefs
+        )
+
+        val jsonBytes = payloadAdapter.toJson(payload).toByteArray(Charsets.UTF_8)
+        val encryptedBytes = encodeAndEncrypt(jsonBytes)
+        return EncryptedBackupSnapshot(
+            encryptedBytes = encryptedBytes,
+            taskCount = allTasks.size,
+            categoryCount = allCategories.size,
+            historyCount = allHistory.size
+        )
+    }
+
+    suspend fun createRollingAutoBackupIfDue(
+        context: Context,
+        database: AppDatabase,
+        settingsDataStore: SettingsDataStore
+    ): ExportBackupResult? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val lastAutoBackup = settingsDataStore.lastAutoBackupTimeMillisFlow.first()
+        val backupFile = getAutoBackupFile(context)
+
+        if (now - lastAutoBackup < WEEKLY_AUTO_BACKUP_INTERVAL_MS && backupFile.exists()) {
+            return@withContext null
+        }
+
+        val dir = getAutoBackupDir(context)
+        val tempFile = File(dir, AUTO_BACKUP_TEMP_FILE_NAME)
+        try {
+            if (!dir.exists() && !dir.mkdirs()) {
+                return@withContext ExportBackupResult.Error("Could not create auto-backup directory.")
+            }
+
+            val snapshot = buildEncryptedBackupSnapshot(
+                context = context,
+                database = database,
+                settingsDataStore = settingsDataStore,
+                exportedAtMillis = now
+            )
+
+            FileOutputStream(tempFile).use { fos ->
+                fos.write(snapshot.encryptedBytes)
+                fos.flush()
+                try {
+                    fos.fd.sync()
+                } catch (_: Exception) {
+                }
+            }
+
+            if (!tempFile.exists() || tempFile.length() <= 0L) {
+                tempFile.delete()
+                return@withContext ExportBackupResult.Error("Auto-backup temp file was empty.")
+            }
+
+            if (backupFile.exists()) {
+                backupFile.delete()
+            }
+
+            val renamed = tempFile.renameTo(backupFile)
+            if (!renamed) {
+                tempFile.copyTo(backupFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            // Ensure only the single rolling tasky_auto_backup.tasky remains inside auto_backups/
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name != AUTO_BACKUP_FILE_NAME) {
+                    try {
+                        file.delete()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            settingsDataStore.setLastAutoBackupTimeMillis(now)
+            Log.d(
+                TAG,
+                "Weekly rolling auto-backup created: ${snapshot.taskCount} tasks, ${snapshot.categoryCount} categories, ${snapshot.historyCount} history records"
+            )
+            ExportBackupResult.Success(
+                exportedTaskCount = snapshot.taskCount,
+                exportedCategoryCount = snapshot.categoryCount,
+                exportedHistoryCount = snapshot.historyCount
+            )
+        } catch (e: Exception) {
+            try {
+                if (tempFile.exists()) tempFile.delete()
+            } catch (_: Exception) {
+            }
+            Log.e(TAG, "Weekly rolling auto-backup failed", e)
+            ExportBackupResult.Error(e.localizedMessage ?: "Failed to create auto-backup.")
+        }
+    }
+
     suspend fun exportToUri(
         context: Context,
         uri: Uri,
@@ -98,106 +295,28 @@ object BackupManager {
         settingsDataStore: SettingsDataStore
     ): ExportBackupResult = withContext(Dispatchers.IO) {
         try {
-            val allTasks = database.taskDao().getAllTasksForBackup()
-            val allCategories = com.example.data.model.DefaultCategories.sortCategories(
-                database.categoryDao().getAllCategoriesList()
+            val snapshot = buildEncryptedBackupSnapshot(
+                context = context,
+                database = database,
+                settingsDataStore = settingsDataStore
             )
-            val allHistory = database.reminderHistoryDao().getAllHistoryList()
-            val snoozeMap = SnoozeStorage.getAllSnoozes(context)
-
-            val snoozeEntries = snoozeMap.entries.map { (taskId, snoozeTime) ->
-                BackupSnoozeEntry(
-                    taskId = taskId,
-                    snoozeTimeMillis = snoozeTime,
-                    attemptCount = SnoozeStorage.getAttemptCount(context, taskId).coerceAtLeast(1)
-                )
-            }
-
-            val prefs = BackupPreferences(
-                theme = settingsDataStore.themeFlow.first(),
-                accentColor = settingsDataStore.accentColorFlow.first(),
-                vibrationEnabled = settingsDataStore.vibrationFlow.first(),
-                sound = settingsDataStore.soundFlow.first(),
-                defaultReminderOffset = settingsDataStore.defaultReminderOffsetFlow.first(),
-                biometricLock = settingsDataStore.biometricLockFlow.first(),
-                firstDayOfWeek = settingsDataStore.firstDayOfWeekFlow.first(),
-                timeFormat24h = settingsDataStore.timeFormat24hFlow.first(),
-                username = settingsDataStore.usernameFlow.first(),
-                betaTesterEnabled = settingsDataStore.betaTesterFlow.first(),
-                autoUpdateNotificationsEnabled = settingsDataStore.autoUpdateNotificationsFlow.first()
-            )
-
-            val payload = TaskyBackupPayload(
-                schemaVersion = SCHEMA_VERSION,
-                appId = APP_ID,
-                exportedAt = System.currentTimeMillis(),
-                tasks = allTasks.map { task ->
-                    BackupTask(
-                        id = task.id,
-                        title = task.title,
-                        description = task.description,
-                        notes = task.notes,
-                        dueDate = task.dueDate,
-                        hasTime = task.hasTime,
-                        startTime = task.startTime,
-                        endTime = task.endTime,
-                        priority = task.priority,
-                        categoryName = task.categoryName,
-                        isCompleted = task.isCompleted,
-                        isArchived = task.isArchived,
-                        isStatic = task.isStatic,
-                        colorHex = task.colorHex,
-                        repeatRule = task.repeatRule,
-                        repeatInterval = task.repeatInterval,
-                        reminderOffsetMinutes = task.reminderOffsetMinutes,
-                        lastReminderTime = task.lastReminderTime,
-                        vibrationEnabled = task.vibrationEnabled,
-                        customSound = task.customSound,
-                        checklistJson = task.checklistJson,
-                        createdDate = task.createdDate,
-                        updatedDate = task.updatedDate
-                    )
-                },
-                categories = allCategories.map { cat ->
-                    BackupCategory(
-                        id = cat.id,
-                        name = cat.name,
-                        colorHex = cat.colorHex,
-                        iconName = cat.iconName
-                    )
-                },
-                reminderHistory = allHistory.map { h ->
-                    BackupHistory(
-                        id = h.id,
-                        taskId = h.taskId,
-                        taskTitle = h.taskTitle,
-                        triggeredTime = h.triggeredTime,
-                        actionTaken = h.actionTaken
-                    )
-                },
-                snoozes = snoozeEntries,
-                preferences = prefs
-            )
-
-            val jsonBytes = payloadAdapter.toJson(payload).toByteArray(Charsets.UTF_8)
-            val encryptedBytes = encodeAndEncrypt(jsonBytes)
 
             val outputStream = context.contentResolver.openOutputStream(uri)
                 ?: return@withContext ExportBackupResult.Error("Could not open destination file for writing.")
 
             outputStream.use { stream ->
-                stream.write(encryptedBytes)
+                stream.write(snapshot.encryptedBytes)
                 stream.flush()
             }
 
             Log.d(
                 TAG,
-                "Exported ${allTasks.size} tasks, ${allCategories.size} categories, ${allHistory.size} history records"
+                "Exported ${snapshot.taskCount} tasks, ${snapshot.categoryCount} categories, ${snapshot.historyCount} history records"
             )
             ExportBackupResult.Success(
-                exportedTaskCount = allTasks.size,
-                exportedCategoryCount = allCategories.size,
-                exportedHistoryCount = allHistory.size
+                exportedTaskCount = snapshot.taskCount,
+                exportedCategoryCount = snapshot.categoryCount,
+                exportedHistoryCount = snapshot.historyCount
             )
         } catch (e: Exception) {
             Log.e(TAG, "Backup export failed", e)

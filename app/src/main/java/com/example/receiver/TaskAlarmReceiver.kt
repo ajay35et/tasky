@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -37,6 +38,148 @@ class TaskAlarmReceiver : BroadcastReceiver() {
         const val ACTION_IGNORE = "com.example.action.IGNORE"
         const val CHANNEL_ID = "taskflow_reminders"
         const val CHANNEL_NAME = "Task Reminders"
+        const val SILENT_CHANNEL_ID = "taskflow_reminders_silent_dnd"
+        const val SILENT_CHANNEL_NAME = "Task Reminders (Silent)"
+
+        fun isDndOrSilentActive(context: Context): Boolean {
+            val notificationManager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            val dndActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && notificationManager != null) {
+                when (notificationManager.currentInterruptionFilter) {
+                    NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+                    NotificationManager.INTERRUPTION_FILTER_NONE,
+                    NotificationManager.INTERRUPTION_FILTER_ALARMS -> true
+                    else -> false
+                }
+            } else {
+                false
+            }
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val ringerSilent = audioManager?.ringerMode == AudioManager.RINGER_MODE_SILENT
+            return dndActive || ringerSilent
+        }
+
+        private fun ensureSilentChannel(notificationManager: NotificationManager) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    SILENT_CHANNEL_ID,
+                    SILENT_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Silent Tasky Task Reminders (DND / Timeout)"
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    setSound(null, null)
+                    enableVibration(false)
+                    vibrationPattern = null
+                    setBypassDnd(false)
+                }
+                notificationManager.createNotificationChannel(channel)
+            }
+        }
+
+        fun postSilentNotification(
+            context: Context,
+            taskId: Int,
+            title: String,
+            category: String? = null,
+            endTime: Long = 0L
+        ) {
+            val notificationManager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureSilentChannel(notificationManager)
+
+            val now = System.currentTimeMillis()
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                putExtra("TASK_ID", taskId)
+            }
+            val openAppPendingIntent = PendingIntent.getActivity(
+                context,
+                taskId * 10,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val completePendingIntent = PendingIntent.getBroadcast(
+                context,
+                taskId * 10 + 1,
+                Intent(context, TaskAlarmReceiver::class.java).apply {
+                    action = ACTION_COMPLETE
+                    putExtra("TASK_ID", taskId)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val snoozeAllowed = endTime <= 0L || (now + 10 * 60_000L <= endTime)
+            val snooze10PendingIntent = PendingIntent.getBroadcast(
+                context,
+                taskId * 10 + 2,
+                Intent(context, TaskAlarmReceiver::class.java).apply {
+                    action = ACTION_SNOOZE
+                    putExtra("TASK_ID", taskId)
+                    putExtra("SNOOZE_MINUTES", 10)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val skipPendingIntent = PendingIntent.getBroadcast(
+                context,
+                taskId * 10 + 3,
+                Intent(context, TaskAlarmReceiver::class.java).apply {
+                    action = ACTION_IGNORE
+                    putExtra("TASK_ID", taskId)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val largeIconBitmap = try {
+                renderCategoryIconBitmap(context, category ?: "", 192)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not render category large icon for silent notification", e)
+                null
+            }
+
+            val builder = NotificationCompat.Builder(context, SILENT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setColor(0xFFFFD642.toInt())
+                .setContentTitle(title)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setSilent(true)
+                .setOnlyAlertOnce(true)
+                .setDefaults(0)
+                .setSound(null)
+                .setVibrate(null)
+                .setContentIntent(openAppPendingIntent)
+                .setAutoCancel(true)
+                .addAction(android.R.drawable.checkbox_on_background, "Done", completePendingIntent)
+
+            if (snoozeAllowed) {
+                builder.addAction(
+                    android.R.drawable.ic_menu_recent_history,
+                    "Snooze 10 min",
+                    snooze10PendingIntent
+                )
+            }
+
+            builder.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Skip",
+                skipPendingIntent
+            )
+
+            if (endTime > 0L && endTime > now) {
+                builder.setTimeoutAfter(endTime - now)
+            }
+
+            if (largeIconBitmap != null) {
+                builder.setLargeIcon(largeIconBitmap)
+            }
+
+            notificationManager.notify(taskId, builder.build())
+            Log.d(TAG, "Posted silent shade notification for taskId=$taskId")
+        }
     }
 
     private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -186,6 +329,8 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
+                val isDaily = !task.isStatic && task.repeatRule.equals("DAILY", ignoreCase = true)
+
                 showNotificationAndOverlay(
                     context = context,
                     taskId = taskId,
@@ -196,7 +341,8 @@ class TaskAlarmReceiver : BroadcastReceiver() {
                     hasTime = hasTime,
                     startTime = effectiveStartTime,
                     endTime = effectiveEndTime,
-                    attemptCount = attemptCount
+                    attemptCount = attemptCount,
+                    isDaily = isDaily
                 )
 
                 val updatedTask = task.copy(lastReminderTime = System.currentTimeMillis())
@@ -292,10 +438,12 @@ class TaskAlarmReceiver : BroadcastReceiver() {
         hasTime: Boolean,
         startTime: Long,
         endTime: Long,
-        attemptCount: Int
+        attemptCount: Int,
+        isDaily: Boolean
     ) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val now = System.currentTimeMillis()
+        val isDndActive = isDndOrSilentActive(context)
 
         val isCustomUri = sound.startsWith("content://") || sound.contains("://")
         val soundUri = if (isCustomUri) {
@@ -313,12 +461,16 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        val dynamicChannelId = if (isCustomUri) {
+        val dynamicChannelId = if (isDndActive) {
+            SILENT_CHANNEL_ID
+        } else if (isCustomUri) {
             "taskflow_reminders_custom_${sound.hashCode()}"
         } else {
             "taskflow_reminders_${sound.lowercase()}"
         }
-        val dynamicChannelName = if (isCustomUri) {
+        val dynamicChannelName = if (isDndActive) {
+            SILENT_CHANNEL_NAME
+        } else if (isCustomUri) {
             "Task Reminders (Custom Sound)"
         } else {
             when (sound) {
@@ -329,7 +481,9 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (isDndActive) {
+            ensureSilentChannel(notificationManager)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 dynamicChannelId,
                 dynamicChannelName,
@@ -425,6 +579,10 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             putExtra("TASK_HAS_TIME", hasTime)
             putExtra("ATTEMPT_COUNT", attemptCount)
             putExtra("TRIGGER_INSTANCE_ID", now)
+            putExtra("IS_DAILY", isDaily)
+            putExtra("DND_ACTIVE", isDndActive)
+            putExtra("TASK_SOUND", sound)
+            putExtra("VIBRATE", vibrate)
         }
         val fullScreenPendingIntent = PendingIntent.getActivity(
             context,
@@ -445,13 +603,17 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setColor(0xFFFFD642.toInt())
             .setContentTitle(title)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(if (isDndActive) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (isDndActive) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPendingIntent)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
             .setAutoCancel(true)
             .addAction(android.R.drawable.checkbox_on_background, "Done", completePendingIntent)
+
+        // Skip full-screen takeover for daily recurring reminders; keep it only for non-daily/one-time alarms.
+        if (!isDaily) {
+            notificationBuilder.setFullScreenIntent(fullScreenPendingIntent, true)
+        }
 
         if (snoozeAllowed) {
             notificationBuilder.addAction(
@@ -475,21 +637,34 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             notificationBuilder.setLargeIcon(largeIconBitmap)
         }
 
-        if (vibrate) {
-            notificationBuilder.setVibrate(longArrayOf(0, 500, 200, 500))
-        }
-
-        if (sound == "SILENT") {
-            notificationBuilder.setSound(null)
+        if (isDndActive) {
+            notificationBuilder
+                .setSilent(true)
+                .setDefaults(0)
+                .setSound(null)
+                .setVibrate(null)
         } else {
-            notificationBuilder.setSound(soundUri)
+            if (vibrate) {
+                notificationBuilder.setVibrate(longArrayOf(0, 500, 200, 500))
+            }
+
+            if (sound == "SILENT") {
+                notificationBuilder.setSound(null)
+            } else {
+                notificationBuilder.setSound(soundUri)
+            }
         }
 
         notificationManager.notify(taskId, notificationBuilder.build())
         Log.d(
             TAG,
-            "Minimal notification posted taskId=$taskId attemptCount=$attemptCount snoozeActionAdded=$snoozeAllowed timeoutAfter=${if (endTime > now) endTime - now else 0}"
+            "Minimal notification posted taskId=$taskId isDaily=$isDaily dndActive=$isDndActive attemptCount=$attemptCount snoozeActionAdded=$snoozeAllowed timeoutAfter=${if (endTime > now) endTime - now else 0}"
         )
+
+        if (isDaily) {
+            Log.d(TAG, "Skipping full-screen overlay for daily reminder taskId=$taskId (notification posted only)")
+            return
+        }
 
         val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
         if (canOverlay) {
